@@ -5,7 +5,9 @@ include(ExternalProject)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-set(M64P_CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/mupen64plus-core)
+set(M64P_CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/mupen64plus-core CACHE PATH
+    "mupen64plus-core source tree to build (defaults to the vendored copy)")
+option(M64P_VR "Build mupen64plus-core with OpenXR VR support (needs the openxr pkg-config module)" OFF)
 if(WIN32)
     set(SO_EXT "dll")
     set(GCA_LIB "mupen64plus_input_gca.${SO_EXT}")
@@ -63,16 +65,17 @@ if (NETPLAY)
 endif(NETPLAY)
 
 ExternalProject_Add(mupen64plus-core
-    SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/mupen64plus-core/
+    SOURCE_DIR ${M64P_CORE_DIR}/
 
     CONFIGURE_COMMAND ""
     INSTALL_COMMAND ""
 
-    BUILD_COMMAND ${MAKE_CMD} all -f ${M64P_CORE_DIR}/projects/unix/Makefile 
-        SRCDIR=${CMAKE_CURRENT_SOURCE_DIR}/mupen64plus-core/src 
-        SUBDIR=${CMAKE_CURRENT_SOURCE_DIR}/mupen64plus-core/subprojects 
-        OSD=0 NEW_DYNAREC=1 NO_ASM=$<BOOL:${NO_ASM}> 
-        KEYBINDINGS=0 ACCURATE_FPU=1 VULKAN=0 NETPLAY=$<BOOL:${NETPLAY}> 
+    BUILD_COMMAND ${MAKE_CMD} all -f ${M64P_CORE_DIR}/projects/unix/Makefile
+        SRCDIR=${M64P_CORE_DIR}/src
+        SUBDIR=${M64P_CORE_DIR}/subprojects
+        OSD=0 NEW_DYNAREC=1 NO_ASM=$<BOOL:${NO_ASM}>
+        KEYBINDINGS=0 ACCURATE_FPU=1 VULKAN=0 NETPLAY=$<BOOL:${NETPLAY}>
+        VR=$<BOOL:${M64P_VR}>
         TARGET=${CORE_FILE} DEBUG=${MAKE_DEBUG}
         CC=${MAKE_CC_COMPILER} CXX=${MAKE_CXX_COMPILER}
         OPTFLAGS=${MAKE_OPTFLAGS}
