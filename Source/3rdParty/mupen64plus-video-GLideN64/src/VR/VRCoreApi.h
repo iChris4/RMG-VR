@@ -9,8 +9,19 @@
 
 namespace vr {
 
+// The plugin's share of the core's [VR] config section.
+struct Settings
+{
+	bool screenStereo = true;        // ScreenStereo
+	float screenDepth = 0.6f;        // ScreenDepth: parallax at infinity / eye distance
+	float screenConvergence = 0.0f;  // ScreenConvergence: game w units, 0 = automatic
+};
+
 struct CoreApi
 {
+	// Reads Settings through the core config API (set by the plugin API layer).
+	void (*ReadSettings)(Settings & _settings) = nullptr;
+
 	ptr_VR_IsEnabled IsEnabled = nullptr;
 	ptr_VR_Init Init = nullptr;
 	ptr_VR_Shutdown Shutdown = nullptr;

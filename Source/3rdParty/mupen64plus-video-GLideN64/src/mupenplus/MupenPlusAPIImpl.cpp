@@ -110,6 +110,14 @@ m64p_error PluginAPI::PluginStartup(m64p_dynlib_handle _CoreLibHandle, void* Con
 	vrApi.ReleaseImage = (ptr_VR_ReleaseImage) DLSYM(_CoreLibHandle, "VR_ReleaseImage");
 	vrApi.Submit = (ptr_VR_Submit) DLSYM(_CoreLibHandle, "VR_Submit");
 	vrApi.Recenter = (ptr_VR_Recenter) DLSYM(_CoreLibHandle, "VR_Recenter");
+	vrApi.ReadSettings = [](vr::Settings & _settings) {
+		m64p_handle section = nullptr;
+		if (ConfigOpenSection == nullptr || ConfigOpenSection("VR", &section) != M64ERR_SUCCESS || section == nullptr)
+			return;
+		_settings.screenStereo = ConfigGetParamBool(section, "ScreenStereo") != 0;
+		_settings.screenDepth = ConfigGetParamFloat(section, "ScreenDepth");
+		_settings.screenConvergence = ConfigGetParamFloat(section, "ScreenConvergence");
+	};
 
 	CoreGetVersion = (ptr_PluginGetVersion) DLSYM(_CoreLibHandle, "PluginGetVersion");
 

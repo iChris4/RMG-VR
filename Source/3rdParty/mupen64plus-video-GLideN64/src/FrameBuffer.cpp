@@ -27,7 +27,9 @@
 #include <Graphics/Parameters.h>
 #include <Graphics/ColorBufferReader.h>
 #include "DisplayWindow.h"
+#include "VR/StereoFrames.h"
 #include "VR/VRPresenter.h"
+#include "VR/VRStereo.h"
 
 using namespace std;
 using namespace graphics;
@@ -785,6 +787,12 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
 		return;
 	}
 
+	// VR: the left eye walk is leaving a color image it drew: keep that eye
+	vr::StereoFrames & stereoFrames = vr::StereoFrames::get();
+	if (m_pCurrent != nullptr && !m_pCurrent->m_isDepthBuffer && stereoFrames.isCapturing() &&
+		stereoFrames.wasEntered(m_pCurrent->m_startAddress))
+		stereoFrames.captureLeftEye(m_pCurrent);
+
 	if (m_pCurrent != nullptr &&
 		config.frameBufferEmulation.copyAuxToRDRAM != 0 &&
 		(config.generalEmulation.hacks & hack_Snap) == 0) {
@@ -928,6 +936,13 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
 	m_pCurrent->m_isPauseScreen = m_pCurrent->m_isOBScreen = false;
 	m_pCurrent->m_copied = false;
 	m_pCurrent->m_swapCount = wnd.getBuffersSwapCount();
+
+	// VR: remember which images the left eye walk drew; one drawn by a single
+	// walk has no left eye any more
+	if (vr::Stereo::get().eye() == vr::Eye::Mono)
+		stereoFrames.forget(m_pCurrent->m_startAddress);
+	else
+		stereoFrames.noteEntered(m_pCurrent->m_startAddress);
 }
 
 void FrameBufferList::copyAux()
@@ -1635,10 +1650,10 @@ void FrameBufferList::renderBuffer()
 
 	drawer.copyTexturedRect(blitParams);
 
-	// VR: the same copies are replayed into the headset's eye image
-	GraphicsDrawer::CopyRectParams vrCopies[2];
-	u32 vrCopyCount = 0;
-	vrCopies[vrCopyCount++] = blitParams;
+	// VR: the same copies are replayed into the headset's eye images, from each eye's source
+	vr::Presenter::ScreenPart vrParts[2];
+	u32 vrPartCount = 0;
+	vrParts[vrPartCount++] = { pBuffer, blitParams };
 
 	if (pNextBuffer != nullptr) {
 		pNextBuffer->m_isMainBuffer = true;
@@ -1671,12 +1686,12 @@ void FrameBufferList::renderBuffer()
 		blitParams.readBuffer = readBuffer;
 
 		drawer.copyTexturedRect(blitParams);
-		vrCopies[vrCopyCount++] = blitParams;
+		vrParts[vrPartCount++] = { pNextBuffer, blitParams };
 	}
 
 	vr::Presenter & vrPresenter = vr::Presenter::get();
 	if (vrPresenter.isPresenting() && config.frameBufferEmulation.enableOverscan == 0) {
-		vrPresenter.presentScreen(vrCopies, vrCopyCount, hOffset, vOffset,
+		vrPresenter.presentScreen(vrParts, vrPartCount, hOffset, vOffset,
 			static_cast<s32>(m_overscan.getDrawingWidth()), static_cast<s32>(wnd.getHeight()));
 		m_overscan.activate();
 	}
