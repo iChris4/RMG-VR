@@ -18,6 +18,7 @@
 #include "Config.h"
 #include "Log.h"
 #include "DisplayWindow.h"
+#include "VR/VRStereo.h"
 
 using namespace std;
 using namespace graphics;
@@ -1172,6 +1173,11 @@ void gSPProcessVertex(u32 v, SPVertex * spVtx)
 
 	if (gSP.matrix.billboard)
 		gSPBillboardVertex<VNUM>(v, spVtx);
+
+	// VR: per-eye shift; before clipping, so clip flags follow the eye
+	vr::Stereo & stereo = vr::Stereo::get();
+	if (stereo.isShifting())
+		stereo.shiftVertices(&spVtx[v], VNUM, gSP.matrix.combined);
 
 	gSPClipVertex<VNUM>(v, spVtx);
 

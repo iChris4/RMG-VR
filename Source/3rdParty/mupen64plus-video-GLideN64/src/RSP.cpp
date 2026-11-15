@@ -17,6 +17,9 @@
 #include "Config.h"
 #include "TextureFilterHandler.h"
 #include "DisplayWindow.h"
+#include "VR/StereoFrames.h"
+#include "VR/VRPresenter.h"
+#include "VR/VRStereo.h"
 
 using namespace std;
 
@@ -107,16 +110,11 @@ void RSP_CheckDLCounter()
 	}
 }
 
-void RSP_ProcessDList()
+// One walk of the display list, from the state the RSP task left in DMEM. Split
+// out so a stereo frame can walk the same list once per eye.
+static
+void _runDisplayList()
 {
-	RSP.LLE = false;
-
-	if (ConfigOpen || dwnd().isResizeWindow()) {
-		*REG.MI_INTR |= MI_INTR_DP;
-		CheckInterrupts();
-		return;
-	}
-
 	if (RSP.infloop) {
 		RSP.infloop = false;
 		RSP.halt = false;
@@ -189,6 +187,100 @@ void RSP_ProcessDList()
 		_ProcessDList();
 		break;
 	}
+}
+
+namespace {
+
+// The state a display list starts from. The second (right eye) walk must start
+// where the first one did, not where it ended: lists can rely on the state an
+// earlier list left behind. gSP and gDP only point into gDP.tiles, which does
+// not move, so they can be copied as a whole.
+struct StereoReplayState
+{
+	u8 dmem[0x1000];
+	u64 tmem[512];
+	gSPInfo sp;
+	gDPInfo dp;
+	u32 colorImageAddress;
+};
+
+StereoReplayState g_replayState;
+
+void _saveReplayState()
+{
+	memcpy(g_replayState.dmem, DMEM, sizeof(g_replayState.dmem));
+	memcpy(g_replayState.tmem, TMEM, sizeof(g_replayState.tmem));
+	memcpy(&g_replayState.sp, &gSP, sizeof(gSPInfo));
+	memcpy(&g_replayState.dp, &gDP, sizeof(gDPInfo));
+	FrameBuffer * pCurrent = frameBufferList().getCurrent();
+	g_replayState.colorImageAddress = pCurrent != nullptr ? pCurrent->m_startAddress : 0;
+}
+
+void _restoreReplayState()
+{
+	memcpy(DMEM, g_replayState.dmem, sizeof(g_replayState.dmem));
+	memcpy(TMEM, g_replayState.tmem, sizeof(g_replayState.tmem));
+	memcpy(&gSP, &g_replayState.sp, sizeof(gSPInfo));
+	memcpy(&gDP, &g_replayState.dp, sizeof(gDPInfo));
+
+	// The GPU state is still the one the first walk ended with
+	gSP.changed |= CHANGED_VIEWPORT | CHANGED_MATRIX | CHANGED_TEXTURE | CHANGED_GEOMETRYMODE
+		| CHANGED_FOGPOSITION | CHANGED_LIGHT | CHANGED_LOOKAT | CHANGED_TEXTURESCALE | CHANGED_HW_LIGHT;
+	gDP.changed |= CHANGED_RENDERMODE | CHANGED_CYCLETYPE | CHANGED_SCISSOR | CHANGED_TMEM | CHANGED_TILE
+		| CHANGED_REJECT_BOX | CHANGED_COMBINE | CHANGED_ALPHACOMPARE | CHANGED_FOGCOLOR | CHANGED_BLENDCOLOR
+		| CHANGED_FB_TEXTURE;
+
+	// Draw into the color image the first walk started with
+	FrameBuffer * pCurrent = frameBufferList().getCurrent();
+	if (g_replayState.colorImageAddress != 0 &&
+		(pCurrent == nullptr || pCurrent->m_startAddress != g_replayState.colorImageAddress)) {
+		FrameBuffer * pStart = frameBufferList().getBuffer(g_replayState.colorImageAddress);
+		if (pStart != nullptr) {
+			frameBufferList().setCurrent(pStart);
+			frameBufferList().setCurrentDrawBuffer();
+		}
+	}
+}
+
+} // namespace
+
+void RSP_ProcessDList()
+{
+	RSP.LLE = false;
+
+	if (ConfigOpen || dwnd().isResizeWindow()) {
+		*REG.MI_INTR |= MI_INTR_DP;
+		CheckInterrupts();
+		return;
+	}
+
+	// VR: the list is walked once per eye. It lives in RDRAM and the CPU does
+	// not run in between; the right eye walk, which runs last, leaves the state
+	// a single walk would have left.
+	vr::Stereo & stereo = vr::Stereo::get();
+	vr::Presenter::get().beginDisplayList();
+	const bool resuming = RSP.infloop;
+	const u32 passes = stereo.isEnabled() && !resuming ? 2U : 1U;
+	if (passes == 2)
+		_saveReplayState();
+
+	for (u32 pass = 0; pass < passes; ++pass) {
+		if (pass == 1)
+			_restoreReplayState();
+		stereo.setEye(passes == 1 ? vr::Eye::Mono : (pass == 0 ? vr::Eye::Left : vr::Eye::Right));
+		vr::StereoFrames::get().setCapturing(passes == 2 && pass == 0);
+		_runDisplayList();
+		vr::StereoFrames::get().setCapturing(false);
+		if (passes == 2 && pass == 0) {
+			if (RSP.infloop) {
+				// The list waits for the CPU: finish it as a single walk
+				break;
+			}
+			// The right eye draws into the same buffer: put the left one aside first
+			vr::StereoFrames::get().captureLeftEye(frameBufferList().getCurrent());
+		}
+	}
+	stereo.setEye(vr::Eye::Mono);
 
 	if (RSP.infloop && REG.SP_STATUS) {
 		*REG.SP_STATUS &= ~(SP_STATUS_TASKDONE | SP_STATUS_HALT | SP_STATUS_BROKE);
