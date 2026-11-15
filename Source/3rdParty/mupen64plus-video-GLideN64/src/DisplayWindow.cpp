@@ -7,9 +7,12 @@
 #include "DisplayWindow.h"
 #include "PluginAPI.h"
 #include "FrameBuffer.h"
+#include "VR/VRPresenter.h"
 
 bool DisplayWindow::start()
 {
+	vr::Presenter::get().applyConfigOverrides();
+
 	if (!_start())
 		return false;
 
@@ -18,6 +21,8 @@ bool DisplayWindow::start()
 	gfxContext.init();
 	m_drawer._initData();
 	m_buffersSwapCount = 0;
+
+	vr::Presenter::get().start();
 
 	// only query max MSAA when needed
 	if (m_maxMsaa == 0) {
@@ -33,6 +38,7 @@ bool DisplayWindow::start()
 
 void DisplayWindow::stop()
 {
+	vr::Presenter::get().stop();
 	m_drawer._destroyData();
 	gfxContext.destroy();
 	_stop();

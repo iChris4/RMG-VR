@@ -1,0 +1,33 @@
+#pragma once
+
+// The VR_* functions of the mupen64plus core (m64p_vr.h). The core owns the
+// OpenXR session; the plugin only renders into the eye images it hands out.
+// Filled by the mupen64plus API layer from the core library handle. Null
+// pointers (another core, another plugin API) simply mean "no VR".
+
+#include "m64p_vr.h"
+
+namespace vr {
+
+struct CoreApi
+{
+	ptr_VR_IsEnabled IsEnabled = nullptr;
+	ptr_VR_Init Init = nullptr;
+	ptr_VR_Shutdown Shutdown = nullptr;
+	ptr_VR_GetState GetState = nullptr;
+	ptr_VR_GetFrame GetFrame = nullptr;
+	ptr_VR_AcquireImage AcquireImage = nullptr;
+	ptr_VR_ReleaseImage ReleaseImage = nullptr;
+	ptr_VR_Submit Submit = nullptr;
+	ptr_VR_Recenter Recenter = nullptr;
+
+	bool isComplete() const
+	{
+		return IsEnabled != nullptr && Init != nullptr && Shutdown != nullptr && GetState != nullptr
+			&& GetFrame != nullptr && AcquireImage != nullptr && ReleaseImage != nullptr && Submit != nullptr;
+	}
+};
+
+CoreApi & coreApi();
+
+} // namespace vr
