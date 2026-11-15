@@ -73,6 +73,7 @@ set(GLideN64_SOURCES
   TextureFilterHandler.cpp
   Textures.cpp
   VI.cpp
+  VR/VRPresenter.cpp
   ZlutTexture.cpp
   BufferCopy/BlueNoiseTexture.cpp
   BufferCopy/ColorBufferToRDRAM.cpp

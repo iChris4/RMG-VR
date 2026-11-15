@@ -27,6 +27,7 @@
 #include <Graphics/Parameters.h>
 #include <Graphics/ColorBufferReader.h>
 #include "DisplayWindow.h"
+#include "VR/VRPresenter.h"
 
 using namespace std;
 using namespace graphics;
@@ -1634,6 +1635,11 @@ void FrameBufferList::renderBuffer()
 
 	drawer.copyTexturedRect(blitParams);
 
+	// VR: the same copies are replayed into the headset's eye image
+	GraphicsDrawer::CopyRectParams vrCopies[2];
+	u32 vrCopyCount = 0;
+	vrCopies[vrCopyCount++] = blitParams;
+
 	if (pNextBuffer != nullptr) {
 		pNextBuffer->m_isMainBuffer = true;
 		pFilteredBuffer = pNextBuffer;
@@ -1665,6 +1671,14 @@ void FrameBufferList::renderBuffer()
 		blitParams.readBuffer = readBuffer;
 
 		drawer.copyTexturedRect(blitParams);
+		vrCopies[vrCopyCount++] = blitParams;
+	}
+
+	vr::Presenter & vrPresenter = vr::Presenter::get();
+	if (vrPresenter.isPresenting() && config.frameBufferEmulation.enableOverscan == 0) {
+		vrPresenter.presentScreen(vrCopies, vrCopyCount, hOffset, vOffset,
+			static_cast<s32>(m_overscan.getDrawingWidth()), static_cast<s32>(wnd.getHeight()));
+		m_overscan.activate();
 	}
 
 	gfxContext.bindFramebuffer(bufferTarget::READ_FRAMEBUFFER, ObjectHandle::defaultFramebuffer);

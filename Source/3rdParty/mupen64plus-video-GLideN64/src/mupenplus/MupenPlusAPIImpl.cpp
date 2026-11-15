@@ -2,6 +2,7 @@
 #include "../PluginAPI.h"
 #include "../GLideN64.h"
 #include "../Config.h"
+#include "../VR/VRCoreApi.h"
 #include <DisplayWindow.h>
 
 #ifdef OS_WINDOWS
@@ -97,6 +98,18 @@ m64p_error PluginAPI::PluginStartup(m64p_dynlib_handle _CoreLibHandle, void* Con
 	CoreVideo_GL_GetAttribute = (ptr_VidExt_GL_GetAttribute) DLSYM(_CoreLibHandle, "VidExt_GL_GetAttribute");
 	CoreVideo_GL_SwapBuffers = (ptr_VidExt_GL_SwapBuffers) DLSYM(_CoreLibHandle, "VidExt_GL_SwapBuffers");
 	CoreVideo_GL_GetDefaultFramebuffer = (ptr_VidExt_GL_GetDefaultFramebuffer) DLSYM(_CoreLibHandle, "VidExt_GL_GetDefaultFramebuffer");
+
+	// OpenXR: present only when the core exports all of these
+	vr::CoreApi & vrApi = vr::coreApi();
+	vrApi.IsEnabled = (ptr_VR_IsEnabled) DLSYM(_CoreLibHandle, "VR_IsEnabled");
+	vrApi.Init = (ptr_VR_Init) DLSYM(_CoreLibHandle, "VR_Init");
+	vrApi.Shutdown = (ptr_VR_Shutdown) DLSYM(_CoreLibHandle, "VR_Shutdown");
+	vrApi.GetState = (ptr_VR_GetState) DLSYM(_CoreLibHandle, "VR_GetState");
+	vrApi.GetFrame = (ptr_VR_GetFrame) DLSYM(_CoreLibHandle, "VR_GetFrame");
+	vrApi.AcquireImage = (ptr_VR_AcquireImage) DLSYM(_CoreLibHandle, "VR_AcquireImage");
+	vrApi.ReleaseImage = (ptr_VR_ReleaseImage) DLSYM(_CoreLibHandle, "VR_ReleaseImage");
+	vrApi.Submit = (ptr_VR_Submit) DLSYM(_CoreLibHandle, "VR_Submit");
+	vrApi.Recenter = (ptr_VR_Recenter) DLSYM(_CoreLibHandle, "VR_Recenter");
 
 	CoreGetVersion = (ptr_PluginGetVersion) DLSYM(_CoreLibHandle, "PluginGetVersion");
 
