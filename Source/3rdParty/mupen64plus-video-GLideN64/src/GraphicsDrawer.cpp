@@ -23,6 +23,7 @@
 #include "RDP.h"
 #include "VI.h"
 #include "Log.h"
+#include "VR/VRStereo.h"
 
 using namespace graphics;
 
@@ -218,6 +219,15 @@ void GraphicsDrawer::updateScissor(FrameBuffer * _pBuffer) const
 
 	if (_needAdjustCoordinate(wnd))
 		_adjustScissorX(SX0, SX1, wnd.getAdjustScale());
+
+	// VR immersive: the eye's view covers the whole picture, including any
+	// border the game kept for its own viewport
+	if (vr::Stereo::get().isImmersiveTarget()) {
+		SX0 = offsetX;
+		SY0 = offsetY;
+		SX1 = offsetX + static_cast<f32>(gDP.colorImage.width);
+		SY1 = offsetY + static_cast<f32>(VI.height);
+	}
 
 	gfxContext.setScissor(roundup(SX0, scaleX), roundup(SY0, scaleY),
 		std::max(roundup(SX1 - SX0, scaleX), 0), std::max(roundup(SY1 - SY0, scaleY), 0));
@@ -1747,6 +1757,9 @@ bool GraphicsDrawer::isClipped(u32 _v0, u32 _v1, u32 _v2) const
 bool GraphicsDrawer::isRejected(u32 _v0, u32 _v1, u32 _v2) const
 {
 	if (!GBI.isRej() || gSP.clipRatio < 2)
+		return false;
+	// VR immersive: the guard band belongs to the game's screen, not the eye's view
+	if (vr::Stereo::get().isImmersiveTarget())
 		return false;
 
 	static gDPScissor rejectBox;

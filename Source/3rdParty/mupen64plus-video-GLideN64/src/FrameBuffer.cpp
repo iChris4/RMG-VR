@@ -943,6 +943,16 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
 		stereoFrames.forget(m_pCurrent->m_startAddress);
 	else
 		stereoFrames.noteEntered(m_pCurrent->m_startAddress);
+
+	// VR: immersive pictures cover the eye's whole view, more than the game clears
+	const bool mainPicture = _width >= VI.width * 98 / 100 && _address != gDP.depthImageAddress;
+	if (vr::Presenter::get().noteColorImage(m_pCurrent->m_startAddress, _width, mainPicture)) {
+		gfxContext.bindFramebuffer(bufferTarget::FRAMEBUFFER, m_pCurrent->m_FBO);
+		gfxContext.enable(enable::SCISSOR_TEST, false);
+		gfxContext.clearColorBuffer(0.0f, 0.0f, 0.0f, 0.0f);
+		gfxContext.enable(enable::SCISSOR_TEST, true);
+		gDP.changed |= CHANGED_SCISSOR;
+	}
 }
 
 void FrameBufferList::copyAux()
@@ -1691,7 +1701,7 @@ void FrameBufferList::renderBuffer()
 
 	vr::Presenter & vrPresenter = vr::Presenter::get();
 	if (vrPresenter.isPresenting() && config.frameBufferEmulation.enableOverscan == 0) {
-		vrPresenter.presentScreen(vrParts, vrPartCount, hOffset, vOffset,
+		vrPresenter.present(pBuffer, vrParts, vrPartCount, hOffset, vOffset,
 			static_cast<s32>(m_overscan.getDrawingWidth()), static_cast<s32>(wnd.getHeight()));
 		m_overscan.activate();
 	}

@@ -11,10 +11,10 @@
 #include "Log.h"
 #include "PostProcessor.h"
 #include "Textures.h"
+#include "VI.h"
 #include "Graphics/Context.h"
 #include "Graphics/Parameters.h"
 #include "VR/StereoFrames.h"
-#include "VR/VRStereo.h"
 
 using namespace graphics;
 
@@ -31,6 +31,8 @@ Presenter & Presenter::get()
 	static Presenter presenter;
 	return presenter;
 }
+
+// ------------------------------------------------------------- lifecycle
 
 void Presenter::applyConfigOverrides()
 {
@@ -58,8 +60,8 @@ void Presenter::applyConfigOverrides()
 void Presenter::start()
 {
 	m_session = false;
-	m_stereoFrame = false;
 	m_presented = 0;
+	m_presentedImmersive = 0;
 	if (!m_enabled)
 		return;
 
@@ -77,8 +79,21 @@ void Presenter::start()
 	}
 
 	m_session = true;
-	LOG(LOG_MINIMAL, "VR: session started, eye images %ux%u; screen %s, depth %.2f, convergence %s",
-		m_info.width, m_info.height, m_settings.screenStereo ? "3D" : "flat", m_settings.screenDepth,
+	m_haveFrame = false;
+	m_needLock = true;
+	m_presentsSinceLock = 0;
+	m_lastPresented = 0;
+	m_mode = StereoMode::Off;
+	m_immersive = m_settings.flatMode != 1;
+	m_framesWithPerspective = 0;
+	m_framesWithoutPerspective = 0;
+	m_records.clear();
+	m_clearedThisFrame.clear();
+	m_clearedThisList.clear();
+	LOG(LOG_MINIMAL, "VR: session started, eye images %ux%u; %s; screen %s, depth %.2f, convergence %s",
+		m_info.width, m_info.height,
+		m_settings.flatMode == 1 ? "always on the screen" : (m_settings.flatMode == 2 ? "always immersive" : "immersive in 3D scenes"),
+		m_settings.screenStereo ? "3D" : "flat", m_settings.screenDepth,
 		m_settings.screenConvergence > 0.0f ? "fixed" : "automatic");
 }
 
@@ -87,12 +102,13 @@ void Presenter::stop()
 	if (!m_session)
 		return;
 
-	Stereo::get().beginDisplayList(false, 0.0f, 0.0f);
+	Stereo::get().beginDisplayList(StereoMode::Off, 0.0f, 0.0f, nullptr, false);
 	StereoFrames::get().destroy();
 	_deleteFramebuffers();
 	coreApi().Shutdown();
 	m_session = false;
-	LOG(LOG_MINIMAL, "VR: session stopped after %u pictures", m_presented);
+	m_records.clear();
+	LOG(LOG_MINIMAL, "VR: session stopped after %u pictures (%u immersive)", m_presented, m_presentedImmersive);
 }
 
 bool Presenter::isPresenting() const
@@ -103,35 +119,143 @@ bool Presenter::isPresenting() const
 	return state == M64VR_STATE_RUNNING || state == M64VR_STATE_VISIBLE || state == M64VR_STATE_FOCUSED;
 }
 
-void Presenter::beginDisplayList()
+// ----------------------------------------------------------- game frames
+
+// An eye relative to the game camera: rig pose (relative to home) plus the
+// camera offset, rotation as a matrix (eye to rig, column vectors).
+static
+void _setupEye(const m64p_vr_view & _rig, const float _offset[3], EyeView & _eye)
 {
-	const bool stereo = m_settings.screenStereo && m_settings.screenDepth > 0.0f && isPresenting();
-	f32 separation = 0.0f;
-	if (stereo) {
-		m64p_vr_frame frame{};
-		frame.size = sizeof(frame);
-		f32 screenHeight = 1.5f;
-		if (coreApi().GetFrame(&frame) == M64ERR_SUCCESS) {
-			screenHeight = frame.screen_height;
-			if ((frame.flags & M64VR_FRAME_POSITION_VALID) != 0) {
-				const f32 dx = frame.rig[1].pose.px - frame.rig[0].pose.px;
-				const f32 dy = frame.rig[1].pose.py - frame.rig[0].pose.py;
-				const f32 dz = frame.rig[1].pose.pz - frame.rig[0].pose.pz;
-				const f32 ipd = std::sqrt(dx * dx + dy * dy + dz * dz);
-				if (ipd > 0.045f && ipd < 0.085f)
-					m_ipd = ipd;
+	f32 x = _rig.pose.qx, y = _rig.pose.qy, z = _rig.pose.qz, w = _rig.pose.qw;
+	const f32 n = std::sqrt(x * x + y * y + z * z + w * w);
+	if (n > 1e-6f) {
+		x /= n; y /= n; z /= n; w /= n;
+	} else {
+		x = y = z = 0.0f; w = 1.0f;
+	}
+	f32 (&r)[3][3] = _eye.rotation;
+	r[0][0] = 1.0f - 2.0f * (y * y + z * z); r[0][1] = 2.0f * (x * y - z * w);        r[0][2] = 2.0f * (x * z + y * w);
+	r[1][0] = 2.0f * (x * y + z * w);        r[1][1] = 1.0f - 2.0f * (x * x + z * z); r[1][2] = 2.0f * (y * z - x * w);
+	r[2][0] = 2.0f * (x * z - y * w);        r[2][1] = 2.0f * (y * z + x * w);        r[2][2] = 1.0f - 2.0f * (x * x + y * y);
+
+	_eye.position[0] = _rig.pose.px + _offset[0];
+	_eye.position[1] = _rig.pose.py + _offset[1];
+	_eye.position[2] = _rig.pose.pz + _offset[2];
+	_eye.tanLeft = std::tan(_rig.fov.left);
+	_eye.tanRight = std::tan(_rig.fov.right);
+	_eye.tanUp = std::tan(_rig.fov.up);
+	_eye.tanDown = std::tan(_rig.fov.down);
+}
+
+void Presenter::_lockFrame()
+{
+	// Immersive while the game draws 3D: the frame that just ended decides
+	const bool hadPerspective = Stereo::get().takePerspectiveSeen();
+	if (m_settings.flatMode == 1) {
+		m_immersive = false;
+	} else if (m_settings.flatMode == 2) {
+		m_immersive = true;
+	} else if (m_haveFrame) {
+		if (hadPerspective) {
+			m_framesWithoutPerspective = 0;
+			if (!m_immersive && ++m_framesWithPerspective >= 20) {
+				m_immersive = true;
+				LOG(LOG_MINIMAL, "VR: 3D scene, immersive");
+			}
+		} else {
+			m_framesWithPerspective = 0;
+			if (m_immersive && ++m_framesWithoutPerspective >= 3) {
+				m_immersive = false;
+				LOG(LOG_MINIMAL, "VR: no 3D, back to the screen");
 			}
 		}
+	}
+
+	m64p_vr_frame frame{};
+	frame.size = sizeof(frame);
+	if (coreApi().GetFrame(&frame) == M64ERR_SUCCESS) {
+		m_frame = frame;
+		m_haveFrame = true;
+		for (u32 eye = 0; eye < 2; ++eye)
+			_setupEye(frame.rig[eye], frame.camera_offset, m_setup.eyes[eye]);
+		m_setup.unitsPerMeter = frame.units_per_meter > 0.0f ? frame.units_per_meter : 100.0f;
+		if ((frame.flags & M64VR_FRAME_POSITION_VALID) != 0) {
+			const f32 dx = frame.rig[1].pose.px - frame.rig[0].pose.px;
+			const f32 dy = frame.rig[1].pose.py - frame.rig[0].pose.py;
+			const f32 dz = frame.rig[1].pose.pz - frame.rig[0].pose.pz;
+			const f32 ipd = std::sqrt(dx * dx + dy * dy + dz * dz);
+			if (ipd > 0.045f && ipd < 0.085f)
+				m_ipd = ipd;
+		}
+	}
+	m_needLock = false;
+	m_presentsSinceLock = 0;
+	m_clearedThisFrame.clear();
+}
+
+void Presenter::beginDisplayList()
+{
+	m_clearedThisList.clear();
+	if (!isPresenting()) {
+		m_mode = StereoMode::Off;
+		Stereo::get().beginDisplayList(StereoMode::Off, 0.0f, 0.0f, nullptr, false);
+		return;
+	}
+
+	if (m_needLock || !m_haveFrame)
+		_lockFrame();
+
+	const u32 tracked = M64VR_FRAME_ORIENTATION_VALID | M64VR_FRAME_HOME_VALID;
+	StereoMode mode = StereoMode::Off;
+	f32 separation = 0.0f;
+	if (m_immersive && m_haveFrame && (m_frame.flags & tracked) == tracked) {
+		mode = StereoMode::Immersive;
+	} else if (m_settings.screenStereo && m_settings.screenDepth > 0.0f) {
+		mode = StereoMode::Screen;
 		// Per eye, in normalized device units: the two eyes' images of a point
 		// at infinity lie screenDepth * IPD apart on a screen that is
 		// screenHeight * aspect metres wide, so infinity appears at
 		// distance / (1 - screenDepth) and the eyes never diverge.
+		const f32 screenHeight = m_haveFrame ? m_frame.screen_height : 1.5f;
 		const f32 screenWidth = std::max(0.1f, screenHeight * m_aspect);
 		separation = m_settings.screenDepth * m_ipd / screenWidth;
 	}
-	Stereo::get().beginDisplayList(stereo, separation, m_settings.screenConvergence);
-	m_stereoFrame = stereo;
+	m_mode = mode;
+	Stereo::get().beginDisplayList(mode, separation, m_settings.screenConvergence,
+		mode == StereoMode::Immersive ? &m_setup : nullptr, true);
 }
+
+bool Presenter::noteColorImage(u32 _address, u32 _width, bool _mainPicture)
+{
+	if (!m_session || !_mainPicture)
+		return false;
+
+	const Stereo & stereo = Stereo::get();
+	const bool immersive = stereo.isImmersiveWalk();
+	BufferRecord & record = m_records[_address];
+	record.immersive = immersive;
+	record.stereo = stereo.isShifting();
+	if (immersive) {
+		record.views[0] = m_frame.view[0];
+		record.views[1] = m_frame.view[1];
+		record.width = _width;
+		record.height = VI.height > 0 ? VI.height : _width * 3 / 4;
+	}
+	if (!immersive)
+		return false;
+
+	// Cleared once per game frame; the right eye walk starts from the same
+	// cleared picture the left one did.
+	if (stereo.eye() == Eye::Right)
+		return m_clearedThisList.count(_address) != 0;
+	if (m_clearedThisFrame.insert(_address).second) {
+		m_clearedThisList.insert(_address);
+		return true;
+	}
+	return false;
+}
+
+// ---------------------------------------------------------------- images
 
 ObjectHandle Presenter::_eyeFramebuffer(u32 _eye, u32 _texture)
 {
@@ -187,23 +311,49 @@ CachedTexture * _processedTexture(FrameBuffer * _pBuffer)
 	return pFiltered->m_pTexture;
 }
 
+// Acquires an eye image, binds it and clears it to black.
+bool Presenter::_acquireEye(u32 _eye, ObjectHandle & _fbo)
+{
+	uint64_t image = 0;
+	if (coreApi().AcquireImage(static_cast<int>(_eye), &image) != M64ERR_SUCCESS)
+		return false;
+	_fbo = _eyeFramebuffer(_eye, static_cast<u32>(image));
+	if (_fbo.isNotNull()) {
+		gfxContext.bindFramebuffer(bufferTarget::DRAW_FRAMEBUFFER, _fbo);
+		gfxContext.enable(enable::SCISSOR_TEST, false);
+		gfxContext.clearColorBuffer(0.0f, 0.0f, 0.0f, 1.0f);
+	}
+	return true;
+}
+
+static
+void _copyToEye(GraphicsDrawer::CopyRectParams & _params, CachedTexture * _pTexture, u32 _width, u32 _height)
+{
+	_params.dstWidth = _width;
+	_params.dstHeight = _height;
+	_params.invertY = true;    // GL swapchain images have their origin at the bottom left, like the window
+	_params.tex[0] = _pTexture;
+	_params.tex[1] = nullptr;  // colour only: the eye image has no depth
+	_params.srcWidth = _pTexture->width;
+	_params.srcHeight = _pTexture->height;
+	const bool downscale = std::abs(_params.srcX1 - _params.srcX0) >= std::abs(_params.dstX1 - _params.dstX0)
+		|| std::abs(_params.srcY1 - _params.srcY0) >= std::abs(_params.dstY1 - _params.dstY0);
+	_params.filter = textureParameters::FILTER_LINEAR;
+	_params.combiner = downscale ? CombinerInfo::get().getTexrectDownscaleCopyProgram()
+		: CombinerInfo::get().getTexrectUpscaleCopyProgram();
+	dwnd().getDrawer().copyTexturedRect(_params);
+}
+
 bool Presenter::_drawEye(u32 _eye, bool _stereo, const ScreenPart * _parts, u32 _count,
 	s32 _areaX, s32 _areaY, s32 _areaWidth, s32 _areaHeight)
 {
-	CoreApi & api = coreApi();
-	uint64_t image = 0;
-	if (api.AcquireImage(static_cast<int>(_eye), &image) != M64ERR_SUCCESS)
+	ObjectHandle fbo;
+	if (!_acquireEye(_eye, fbo))
 		return false;
 
-	const ObjectHandle fbo = _eyeFramebuffer(_eye, static_cast<u32>(image));
 	if (fbo.isNotNull()) {
-		gfxContext.bindFramebuffer(bufferTarget::DRAW_FRAMEBUFFER, fbo);
-		gfxContext.enable(enable::SCISSOR_TEST, false);
-		gfxContext.clearColorBuffer(0.0f, 0.0f, 0.0f, 1.0f);
-
 		const f32 scaleX = static_cast<f32>(m_info.width) / static_cast<f32>(_areaWidth);
 		const f32 scaleY = static_cast<f32>(m_info.height) / static_cast<f32>(_areaHeight);
-		GraphicsDrawer & drawer = dwnd().getDrawer();
 		for (u32 i = 0; i < _count; ++i) {
 			FrameBuffer * pSource = _parts[i].source;
 			if (pSource == nullptr)
@@ -222,34 +372,44 @@ bool Presenter::_drawEye(u32 _eye, bool _stereo, const ScreenPart * _parts, u32 
 			params.dstX1 = static_cast<s32>((params.dstX1 - _areaX) * scaleX);
 			params.dstY0 = static_cast<s32>((params.dstY0 - _areaY) * scaleY);
 			params.dstY1 = static_cast<s32>((params.dstY1 - _areaY) * scaleY);
-			params.dstWidth = m_info.width;
-			params.dstHeight = m_info.height;
-			params.invertY = true;    // GL swapchain images have their origin at the bottom left, like the window
-			params.tex[0] = pTexture;
-			params.tex[1] = nullptr;  // colour only: the eye image has no depth
-			params.srcWidth = pTexture->width;
-			params.srcHeight = pTexture->height;
-			const bool downscale = std::abs(params.srcX1 - params.srcX0) >= std::abs(params.dstX1 - params.dstX0)
-				|| std::abs(params.srcY1 - params.srcY0) >= std::abs(params.dstY1 - params.dstY0);
-			params.filter = textureParameters::FILTER_LINEAR;
-			params.combiner = downscale ? CombinerInfo::get().getTexrectDownscaleCopyProgram()
-				: CombinerInfo::get().getTexrectUpscaleCopyProgram();
-			drawer.copyTexturedRect(params);
+			_copyToEye(params, pTexture, m_info.width, m_info.height);
 		}
 	}
 
-	api.ReleaseImage(static_cast<int>(_eye));
+	coreApi().ReleaseImage(static_cast<int>(_eye));
 	return fbo.isNotNull();
 }
 
-void Presenter::presentScreen(const ScreenPart * _parts, u32 _count,
+// ---------------------------------------------------------------- present
+
+void Presenter::present(FrameBuffer * _pBuffer, const ScreenPart * _parts, u32 _count,
 	s32 _areaX, s32 _areaY, s32 _areaWidth, s32 _areaHeight)
 {
-	if (_count == 0 || _areaWidth <= 0 || _areaHeight <= 0 || !isPresenting())
+	if (_pBuffer == nullptr || !isPresenting())
+		return;
+
+	// A new picture on screen ends the game frame: the next display list
+	// takes a fresh pose. Single-buffered games never change picture.
+	if (_pBuffer->m_startAddress != m_lastPresented || ++m_presentsSinceLock >= 3)
+		m_needLock = true;
+	m_lastPresented = _pBuffer->m_startAddress;
+
+	const auto record = m_records.find(_pBuffer->m_startAddress);
+	const BufferRecord * pRecord = record != m_records.end() ? &record->second : nullptr;
+	if (pRecord != nullptr && pRecord->immersive)
+		_presentImmersive(_pBuffer, *pRecord);
+	else
+		_presentScreen(pRecord, _parts, _count, _areaX, _areaY, _areaWidth, _areaHeight);
+}
+
+void Presenter::_presentScreen(const BufferRecord * _record, const ScreenPart * _parts, u32 _count,
+	s32 _areaX, s32 _areaY, s32 _areaWidth, s32 _areaHeight)
+{
+	if (_count == 0 || _areaWidth <= 0 || _areaHeight <= 0)
 		return;
 
 	m_aspect = static_cast<f32>(_areaWidth) / static_cast<f32>(_areaHeight);
-	const bool stereo = m_stereoFrame;
+	const bool stereo = _record != nullptr && _record->stereo;
 	bool drawn = _drawEye(0, stereo, _parts, _count, _areaX, _areaY, _areaWidth, _areaHeight);
 	if (stereo)
 		drawn = _drawEye(1, stereo, _parts, _count, _areaX, _areaY, _areaWidth, _areaHeight) && drawn;
@@ -261,14 +421,65 @@ void Presenter::presentScreen(const ScreenPart * _parts, u32 _count,
 	submit.size = sizeof(submit);
 	submit.layer = stereo ? M64VR_LAYER_QUAD_STEREO : M64VR_LAYER_QUAD_MONO;
 	for (u32 eye = 0; eye < 2; ++eye) {
-		submit.rect[eye].x = 0;
-		submit.rect[eye].y = 0;
 		submit.rect[eye].width = static_cast<int32_t>(m_info.width);
 		submit.rect[eye].height = static_cast<int32_t>(m_info.height);
 	}
 	submit.quad_aspect = m_aspect;
 	coreApi().Submit(&submit);
 	++m_presented;
+}
+
+// Each eye's picture covers that eye's whole field of view: the full color
+// image, without the VI's crop, onto the full eye image.
+void Presenter::_presentImmersive(FrameBuffer * _pBuffer, const BufferRecord & _record)
+{
+	bool drawn = true;
+	for (u32 eye = 0; eye < 2; ++eye) {
+		ObjectHandle fbo;
+		if (!_acquireEye(eye, fbo)) {
+			drawn = false;
+			continue;
+		}
+		if (fbo.isNotNull()) {
+			FrameBuffer * pSource = _pBuffer;
+			if (eye == 0) {
+				FrameBuffer * pLeftEye = StereoFrames::get().leftEye(_pBuffer);
+				if (pLeftEye != nullptr)
+					pSource = pLeftEye;
+			}
+			CachedTexture * pTexture = _processedTexture(pSource);
+			gfxContext.bindFramebuffer(bufferTarget::DRAW_FRAMEBUFFER, fbo);
+
+			GraphicsDrawer::CopyRectParams params;
+			params.srcX0 = 0;
+			params.srcY0 = 0;
+			params.srcX1 = std::min(static_cast<s32>(_record.width * _pBuffer->m_scale), static_cast<s32>(pTexture->width));
+			params.srcY1 = std::min(static_cast<s32>(_record.height * _pBuffer->m_scale), static_cast<s32>(pTexture->height));
+			params.dstX0 = 0;
+			params.dstY0 = 0;
+			params.dstX1 = static_cast<s32>(m_info.width);
+			params.dstY1 = static_cast<s32>(m_info.height);
+			_copyToEye(params, pTexture, m_info.width, m_info.height);
+		} else {
+			drawn = false;
+		}
+		coreApi().ReleaseImage(static_cast<int>(eye));
+	}
+	gfxContext.bindFramebuffer(bufferTarget::DRAW_FRAMEBUFFER, ObjectHandle::defaultFramebuffer);
+	if (!drawn)
+		return;
+
+	m64p_vr_submit submit{};
+	submit.size = sizeof(submit);
+	submit.layer = M64VR_LAYER_PROJECTION;
+	for (u32 eye = 0; eye < 2; ++eye) {
+		submit.view[eye] = _record.views[eye];
+		submit.rect[eye].width = static_cast<int32_t>(m_info.width);
+		submit.rect[eye].height = static_cast<int32_t>(m_info.height);
+	}
+	coreApi().Submit(&submit);
+	++m_presented;
+	++m_presentedImmersive;
 }
 
 } // namespace vr
