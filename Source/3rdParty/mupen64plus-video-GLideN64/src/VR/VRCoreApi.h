@@ -15,6 +15,7 @@ struct Settings
 	bool screenStereo = true;        // ScreenStereo
 	float screenDepth = 0.6f;        // ScreenDepth: parallax at infinity / eye distance
 	float screenConvergence = 0.0f;  // ScreenConvergence: game w units, 0 = automatic
+	int flatMode = 0;                // FlatMode: 0 = automatic, 1 = always the screen, 2 = always immersive
 };
 
 struct CoreApi

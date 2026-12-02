@@ -1171,13 +1171,15 @@ void gSPProcessVertex(u32 v, SPVertex * spVtx)
 
 	gSPTransformVertex<VNUM>(v, spVtx, gSP.matrix.combined );
 
+	// VR: into the eye's view, before clipping so clip flags follow the eye.
+	// Billboard vertices get the linear part only: the anchor added next was
+	// moved already.
+	vr::Stereo & stereo = vr::Stereo::get();
+	if (stereo.isActive())
+		stereo.processVertices(&spVtx[v], VNUM, gSP.matrix.billboard != 0);
+
 	if (gSP.matrix.billboard)
 		gSPBillboardVertex<VNUM>(v, spVtx);
-
-	// VR: per-eye shift; before clipping, so clip flags follow the eye
-	vr::Stereo & stereo = vr::Stereo::get();
-	if (stereo.isShifting())
-		stereo.shiftVertices(&spVtx[v], VNUM, gSP.matrix.combined);
 
 	gSPClipVertex<VNUM>(v, spVtx);
 

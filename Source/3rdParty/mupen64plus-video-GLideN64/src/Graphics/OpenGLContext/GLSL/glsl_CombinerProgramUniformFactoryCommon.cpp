@@ -9,6 +9,7 @@
 #include <DisplayWindow.h>
 #include <RSP.h>
 #include <VI.h>
+#include <VR/VRStereo.h>
 
 namespace {
 using namespace glsl;
@@ -485,6 +486,19 @@ public:
 
 	void update(bool _force) override
 	{
+		if (vr::Stereo::get().isImmersiveTarget()) {
+			// VR immersive: clip space spans the whole picture, which the eye's
+			// field of view is mapped onto; Y keeps the game's direction.
+			const f32 halfWidth = static_cast<f32>(gDP.colorImage.width) * 0.5f;
+			const f32 halfHeight = VI.height > 0 ? static_cast<f32>(VI.height) * 0.5f : halfWidth * 0.75f;
+			const f32 ySign = gSP.viewport.vscale[1] < 0.0f ? -1.0f : 1.0f;
+			uVTrans.set(halfWidth, halfHeight, _force);
+			uVScale.set(halfWidth, -halfHeight * ySign, _force);
+			uAdjustTrans.set(0.0f, 0.0f, _force);
+			uAdjustScale.set(1.0f, 1.0f, _force);
+			return;
+		}
+
 		const bool isOrthographicProjection = gSP.matrix.projection[3][2] == -1.f;
 		float adjustTrans[2] = { 0.0f, 0.0f };
 		float adjustScale[2] = { 1.0f, 1.0f };
