@@ -74,6 +74,13 @@ public:
 
 	f32 convergence() const;
 
+	// Debug trace: vertices seen since the last call (perspective, flat, left alone).
+	void takeVertexCounts(u32 & _perspective, u32 & _flat, u32 & _untouched)
+	{
+		_perspective = m_countPerspective; _flat = m_countFlat; _untouched = m_countUntouched;
+		m_countPerspective = m_countFlat = m_countUntouched = 0;
+	}
+
 private:
 	Stereo() = default;
 
@@ -123,6 +130,10 @@ private:
 	f32 m_flipY = 1.0f;               // -1 when the game's viewport flips Y
 	EyeTransform m_eyeTransform{};
 	bool m_eyeTransformValid = false;
+
+	u32 m_countPerspective = 0;
+	u32 m_countFlat = 0;
+	u32 m_countUntouched = 0;
 };
 
 } // namespace vr

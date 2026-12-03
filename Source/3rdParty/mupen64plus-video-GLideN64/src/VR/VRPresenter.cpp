@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
 
 #include "Combiner.h"
@@ -89,7 +91,12 @@ void Presenter::start()
 	m_framesWithoutPerspective = 0;
 	m_records.clear();
 	m_clearedThisFrame.clear();
-	m_clearedThisList.clear();
+	m_clearSelections.clear();
+	m_selectionEye = Eye::Mono;
+	m_selections = 0;
+	const char * traceFrom = std::getenv("M64P_VR_TRACE");
+	m_traceFrom = traceFrom != nullptr ? static_cast<u32>(std::strtoul(traceFrom, nullptr, 10)) : 0;
+	_updateTrace();
 	LOG(LOG_MINIMAL, "VR: session started, eye images %ux%u; %s; screen %s, depth %.2f, convergence %s",
 		m_info.width, m_info.height,
 		m_settings.flatMode == 1 ? "always on the screen" : (m_settings.flatMode == 2 ? "always immersive" : "immersive in 3D scenes"),
@@ -109,6 +116,24 @@ void Presenter::stop()
 	m_session = false;
 	m_records.clear();
 	LOG(LOG_MINIMAL, "VR: session stopped after %u pictures (%u immersive)", m_presented, m_presentedImmersive);
+}
+
+// The trace covers the two pictures before the requested one and that one.
+void Presenter::_updateTrace()
+{
+	m_trace = m_traceFrom != 0 && m_presented + 3 >= m_traceFrom && m_presented < m_traceFrom;
+}
+
+void Presenter::trace(const char * _format, ...)
+{
+	if (!m_trace)
+		return;
+	char text[512];
+	va_list args;
+	va_start(args, _format);
+	std::vsnprintf(text, sizeof(text), _format, args);
+	va_end(args);
+	LOG(LOG_MINIMAL, "VR trace %u: %s", m_presented + 1, text);
 }
 
 bool Presenter::isPresenting() const
@@ -195,7 +220,9 @@ void Presenter::_lockFrame()
 
 void Presenter::beginDisplayList()
 {
-	m_clearedThisList.clear();
+	m_clearSelections.clear();
+	m_selectionEye = Eye::Mono;
+	m_selections = 0;
 	if (!isPresenting()) {
 		m_mode = StereoMode::Off;
 		Stereo::get().beginDisplayList(StereoMode::Off, 0.0f, 0.0f, nullptr, false);
@@ -223,10 +250,18 @@ void Presenter::beginDisplayList()
 	m_mode = mode;
 	Stereo::get().beginDisplayList(mode, separation, m_settings.screenConvergence,
 		mode == StereoMode::Immersive ? &m_setup : nullptr, true);
+	trace("display list, %s", mode == StereoMode::Immersive ? "immersive" : (mode == StereoMode::Screen ? "screen 3D" : "flat"));
 }
 
 bool Presenter::noteColorImage(u32 _address, u32 _width, bool _mainPicture)
 {
+	if (m_trace) {
+		u32 perspective, flat, untouched;
+		Stereo::get().takeVertexCounts(perspective, flat, untouched);
+		trace("  (before: %u perspective, %u flat, %u untouched vertices)", perspective, flat, untouched);
+		trace("  color image %08x width %u%s, eye %d", _address, _width, _mainPicture ? " main" : "",
+			static_cast<int>(Stereo::get().eye()));
+	}
 	if (!m_session || !_mainPicture)
 		return false;
 
@@ -244,12 +279,24 @@ bool Presenter::noteColorImage(u32 _address, u32 _width, bool _mainPicture)
 	if (!immersive)
 		return false;
 
+	// Both walks replay the same list, so they select pictures in the same order
+	if (stereo.eye() != m_selectionEye) {
+		m_selectionEye = stereo.eye();
+		m_selections = 0;
+	}
+	const u32 selection = m_selections++;
+
 	// Cleared once per game frame; the right eye walk starts from the same
 	// cleared picture the left one did.
-	if (stereo.eye() == Eye::Right)
-		return m_clearedThisList.count(_address) != 0;
+	if (stereo.eye() == Eye::Right) {
+		const bool clear = m_clearSelections.count(selection) != 0;
+		if (clear)
+			trace("  -> right eye, cleared");
+		return clear;
+	}
 	if (m_clearedThisFrame.insert(_address).second) {
-		m_clearedThisList.insert(_address);
+		m_clearSelections.insert(selection);
+		trace("  -> left eye, cleared");
 		return true;
 	}
 	return false;
@@ -396,10 +443,19 @@ void Presenter::present(FrameBuffer * _pBuffer, const ScreenPart * _parts, u32 _
 
 	const auto record = m_records.find(_pBuffer->m_startAddress);
 	const BufferRecord * pRecord = record != m_records.end() ? &record->second : nullptr;
+	if (m_trace) {
+		u32 perspective, flat, untouched;
+		Stereo::get().takeVertexCounts(perspective, flat, untouched);
+		trace("  (before: %u perspective, %u flat, %u untouched vertices)", perspective, flat, untouched);
+		trace("present %08x: %s, left eye copy %s", _pBuffer->m_startAddress,
+			pRecord == nullptr ? "no record" : (pRecord->immersive ? "immersive" : (pRecord->stereo ? "screen 3D" : "flat")),
+			StereoFrames::get().leftEye(_pBuffer) != nullptr ? "yes" : "no");
+	}
 	if (pRecord != nullptr && pRecord->immersive)
 		_presentImmersive(_pBuffer, *pRecord);
 	else
 		_presentScreen(pRecord, _parts, _count, _areaX, _areaY, _areaWidth, _areaHeight);
+	_updateTrace();
 }
 
 void Presenter::_presentScreen(const BufferRecord * _record, const ScreenPart * _parts, u32 _count,

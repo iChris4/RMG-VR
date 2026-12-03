@@ -787,11 +787,15 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
 		return;
 	}
 
-	// VR: the left eye walk is leaving a color image it drew: keep that eye
+	// VR: the left eye walk is leaving a color image it drew: keep that eye.
+	// Selecting the same image again leaves nothing.
 	vr::StereoFrames & stereoFrames = vr::StereoFrames::get();
 	if (m_pCurrent != nullptr && !m_pCurrent->m_isDepthBuffer && stereoFrames.isCapturing() &&
-		stereoFrames.wasEntered(m_pCurrent->m_startAddress))
+		m_pCurrent->m_startAddress != _address &&
+		stereoFrames.wasEntered(m_pCurrent->m_startAddress)) {
+		vr::Presenter::get().trace("  left eye copy of %08x", m_pCurrent->m_startAddress);
 		stereoFrames.captureLeftEye(m_pCurrent);
+	}
 
 	if (m_pCurrent != nullptr &&
 		config.frameBufferEmulation.copyAuxToRDRAM != 0 &&

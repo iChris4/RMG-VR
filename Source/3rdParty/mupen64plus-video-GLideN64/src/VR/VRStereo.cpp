@@ -221,16 +221,22 @@ void Stereo::processVertices(SPVertex * _vertices, u32 _count, bool _linearOnly)
 	if (m_eye == Eye::Mono) {
 		if (m_tracking && !_isOrthographic(gSP.matrix.combined))
 			m_perspectiveSinceTake = true;
+		m_countUntouched += _count;
 		return;
 	}
 	// Pictures drawn for use as textures keep the game camera
-	if (m_mode == StereoMode::Immersive && !isImmersiveTarget())
+	if (m_mode == StereoMode::Immersive && !isImmersiveTarget()) {
+		m_countUntouched += _count;
 		return;
+	}
 
 	_updateMatrix();
 	if (!m_orthographic) {
 		m_perspectiveSeen = true;
 		m_perspectiveSinceTake = true;
+		m_countPerspective += _count;
+	} else {
+		m_countFlat += _count;
 	}
 
 	if (m_mode == StereoMode::Immersive)
