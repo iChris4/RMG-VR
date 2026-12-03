@@ -67,6 +67,11 @@ public:
 	void present(FrameBuffer * _pBuffer, const ScreenPart * _parts, u32 _count,
 		s32 _areaX, s32 _areaY, s32 _areaWidth, s32 _areaHeight);
 
+	// Debug trace (M64P_VR_TRACE=<picture>): logs what the frames around that
+	// picture do: display lists, walks, color images, clears, presents.
+	bool tracing() const { return m_trace; }
+	void trace(const char * _format, ...);
+
 private:
 	Presenter() = default;
 
@@ -121,8 +126,18 @@ private:
 	u32 m_framesWithoutPerspective = 0;
 
 	std::map<u32, BufferRecord> m_records;
+	// Clearing: once per game frame, when the left eye walk first selects a
+	// picture. Games may select the same picture many times in a list, so the
+	// right eye walk clears at the same selections (counted per walk) as the
+	// left one, not each time.
 	std::set<u32> m_clearedThisFrame;
-	std::set<u32> m_clearedThisList;
+	std::set<u32> m_clearSelections;
+	Eye m_selectionEye = Eye::Mono;
+	u32 m_selections = 0;
+
+	u32 m_traceFrom = 0;
+	bool m_trace = false;
+	void _updateTrace();
 };
 
 } // namespace vr

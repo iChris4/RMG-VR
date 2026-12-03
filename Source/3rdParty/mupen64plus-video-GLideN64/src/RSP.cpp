@@ -258,7 +258,8 @@ void RSP_ProcessDList()
 	// not run in between; the right eye walk, which runs last, leaves the state
 	// a single walk would have left.
 	vr::Stereo & stereo = vr::Stereo::get();
-	vr::Presenter::get().beginDisplayList();
+	vr::Presenter & presenter = vr::Presenter::get();
+	presenter.beginDisplayList();
 	const bool resuming = RSP.infloop;
 	const u32 passes = stereo.isEnabled() && !resuming ? 2U : 1U;
 	if (passes == 2)
@@ -268,16 +269,24 @@ void RSP_ProcessDList()
 		if (pass == 1)
 			_restoreReplayState();
 		stereo.setEye(passes == 1 ? vr::Eye::Mono : (pass == 0 ? vr::Eye::Left : vr::Eye::Right));
+		if (presenter.tracing()) {
+			FrameBuffer * pCurrent = frameBufferList().getCurrent();
+			presenter.trace(" walk %s%s, starting in %08x", passes == 1 ? "mono" : (pass == 0 ? "left" : "right"),
+				resuming ? " (resumed)" : "", pCurrent != nullptr ? pCurrent->m_startAddress : 0);
+		}
 		vr::StereoFrames::get().setCapturing(passes == 2 && pass == 0);
 		_runDisplayList();
 		vr::StereoFrames::get().setCapturing(false);
 		if (passes == 2 && pass == 0) {
 			if (RSP.infloop) {
 				// The list waits for the CPU: finish it as a single walk
+				presenter.trace(" the list waits for the CPU: no right eye walk");
 				break;
 			}
 			// The right eye draws into the same buffer: put the left one aside first
-			vr::StereoFrames::get().captureLeftEye(frameBufferList().getCurrent());
+			FrameBuffer * pCurrent = frameBufferList().getCurrent();
+			presenter.trace("  left eye copy of %08x (end of walk)", pCurrent != nullptr ? pCurrent->m_startAddress : 0);
+			vr::StereoFrames::get().captureLeftEye(pCurrent);
 		}
 	}
 	stereo.setEye(vr::Eye::Mono);
