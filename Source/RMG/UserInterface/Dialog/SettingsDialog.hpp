@@ -80,6 +80,7 @@ class SettingsDialog : public QDialog, private Ui::SettingsDialog
     void loadGameSettings(void);
     void loadGameCoreSettings(void);
     void loadGamePluginSettings(void);
+    void loadGameVRSettings(void);
     void loadPluginSettings(void);
     void loadDirectorySettings(void);
     void load64DDSettings(void);
@@ -95,6 +96,7 @@ class SettingsDialog : public QDialog, private Ui::SettingsDialog
     void loadDefaultGameSettings(void);
     void loadDefaultGameCoreSettings(void);
     void loadDefaultGamePluginSettings(void);
+    void loadDefaultGameVRSettings(void);
     void loadDefaultPluginSettings(void);
     void loadDefaultDirectorySettings(void);
     void loadDefault64DDSettings(void);
@@ -111,6 +113,7 @@ class SettingsDialog : public QDialog, private Ui::SettingsDialog
     void saveGameSettings(void);
     void saveGameCoreSettings(void);
     void saveGamePluginSettings(void);
+    void saveGameVRSettings(void);
     void savePluginSettings(void);
     void saveDirectorySettings(void);
     void save64DDSettings(void);

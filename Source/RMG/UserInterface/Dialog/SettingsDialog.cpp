@@ -22,6 +22,8 @@
 #include <QLabel>
 #include <QDir>
 
+#include <iterator>
+
 #include <RMG-Core/CachedRomHeaderAndSettings.hpp>
 #include <RMG-Core/Directories.hpp>
 #include <RMG-Core/Emulation.hpp>
@@ -49,11 +51,16 @@ enum class SettingsDialogTab
     Game       = 8,
     GameCore   = 9,
     GamePlugin = 10,
-    Plugin     = 11,
-    Directory  = 12,
-    N64DD      = 13,
-    Invalid    = 14
+    GameVR     = 11,
+    Plugin     = 12,
+    Directory  = 13,
+    N64DD      = 14,
+    Invalid    = 15
 };
+
+// VR background modes, as the video plugin (GLideN64) names
+// them, in the order of the background mode combobox
+static const char* VRBackgroundModes[] = { "Black", "Fill", "Scale", "Stretch", "Sphere" };
 
 
 //
@@ -207,6 +214,9 @@ void SettingsDialog::restoreDefaults(int stackedWidgetIndex)
     case SettingsDialogTab::GamePlugin:
         this->loadDefaultGamePluginSettings();
         break;
+    case SettingsDialogTab::GameVR:
+        this->loadDefaultGameVRSettings();
+        break;
     case SettingsDialogTab::Plugin:
         this->loadDefaultPluginSettings();
         break;
@@ -263,6 +273,9 @@ void SettingsDialog::loadSettings(int stackedWidgetIndex)
         break;
     case SettingsDialogTab::GamePlugin:
         this->loadGamePluginSettings();
+        break;
+    case SettingsDialogTab::GameVR:
+        this->loadGameVRSettings();
         break;
     case SettingsDialogTab::Plugin:
         this->loadPluginSettings();
@@ -399,6 +412,25 @@ void SettingsDialog::loadGamePluginSettings(void)
             comboBox->setCurrentText(pluginName);
         }
     }
+}
+
+void SettingsDialog::loadGameVRSettings(void)
+{
+    const float defaultUnitsPerMeter = CoreSettingsGetFloatValue(SettingsID::VR_UnitsPerMeter);
+    this->gameVRUnitsPerMeterSpinBox->setSpecialValueText(tr("Default (%1)").arg(defaultUnitsPerMeter));
+    this->gameVRUnitsPerMeterSpinBox->setValue(CoreSettingsGetFloatValue(SettingsID::Game_VR_UnitsPerMeter, this->gameSection));
+
+    const std::string mode = CoreSettingsGetStringValue(SettingsID::Game_VR_BackgroundMode, this->gameSection);
+    int modeIndex = 0;
+    for (int i = 0; i < static_cast<int>(std::size(VRBackgroundModes)); i++)
+    {
+        if (mode == VRBackgroundModes[i])
+        {
+            modeIndex = i;
+        }
+    }
+    this->gameVRBackgroundModeComboBox->setCurrentIndex(modeIndex);
+    this->gameVRBackgroundSizeSpinBox->setValue(CoreSettingsGetFloatValue(SettingsID::Game_VR_BackgroundScale, this->gameSection));
 }
 
 void SettingsDialog::loadPluginSettings(void)
@@ -594,6 +626,13 @@ void SettingsDialog::loadDefaultGamePluginSettings(void)
     }
 }
 
+void SettingsDialog::loadDefaultGameVRSettings(void)
+{
+    this->gameVRUnitsPerMeterSpinBox->setValue(0.0);
+    this->gameVRBackgroundModeComboBox->setCurrentIndex(0);
+    this->gameVRBackgroundSizeSpinBox->setValue(1.0);
+}
+
 void SettingsDialog::loadDefaultPluginSettings(void)
 {
     this->commonPluginSettings(SettingsDialogAction::LoadDefaultSettings);
@@ -691,6 +730,7 @@ void SettingsDialog::saveSettings(void)
         this->saveGameSettings();
         this->saveGameCoreSettings();
         this->saveGamePluginSettings();
+        this->saveGameVRSettings();
     }
     this->savePluginSettings();
     this->saveDirectorySettings();
@@ -817,6 +857,27 @@ void SettingsDialog::saveGamePluginSettings(void)
         {
             CoreSettingsSetValue(id, this->gameSection, comboBox->currentData().toString().toStdString());
         }
+    }
+}
+
+void SettingsDialog::saveGameVRSettings(void)
+{
+    // only what differs from the defaults
+    const double unitsPerMeter = this->gameVRUnitsPerMeterSpinBox->value();
+    const int modeIndex = this->gameVRBackgroundModeComboBox->currentIndex();
+    const double backgroundScale = this->gameVRBackgroundSizeSpinBox->value();
+
+    if (unitsPerMeter > 0.0)
+    {
+        CoreSettingsSetValue(SettingsID::Game_VR_UnitsPerMeter, this->gameSection, static_cast<float>(unitsPerMeter));
+    }
+    if (modeIndex > 0 && modeIndex < static_cast<int>(std::size(VRBackgroundModes)))
+    {
+        CoreSettingsSetValue(SettingsID::Game_VR_BackgroundMode, this->gameSection, std::string(VRBackgroundModes[modeIndex]));
+    }
+    if (backgroundScale > 1.001)
+    {
+        CoreSettingsSetValue(SettingsID::Game_VR_BackgroundScale, this->gameSection, static_cast<float>(backgroundScale));
     }
 }
 
