@@ -24,6 +24,7 @@
 #include "VI.h"
 #include "Log.h"
 #include "VR/VRElements.h"
+#include "VR/VRPresenter.h"
 #include "VR/VRStereo.h"
 
 using namespace graphics;
@@ -1812,6 +1813,12 @@ void GraphicsDrawer::clearColorBuffer(float *_pColor)
 bool GraphicsDrawer::isClipped(u32 _v0, u32 _v1, u32 _v2) const
 {
 	if ((triangles.vertices[_v0].clip & triangles.vertices[_v1].clip & triangles.vertices[_v2].clip) != 0) {
+		// VR: out of the eye's view, but the depth image the game reads back
+		// is drawn from its own camera (SoftwareRender)
+		if (gDP.otherMode.depthUpdate != 0 && vr::Stereo::get().drawsGameDepth() &&
+			(gSPGameClip(triangles.vertices[_v0]) & gSPGameClip(triangles.vertices[_v1]) &
+				gSPGameClip(triangles.vertices[_v2])) == 0)
+			return false;
 		m_statistics.clippedTris++;
 		return true;
 	}
@@ -2111,5 +2118,7 @@ void GraphicsDrawer::_destroyData()
 	FrameBuffer_Destroy();
 	DepthBuffer_Destroy();
 	g_textDrawer.destroy();
+	// VR: copies made of the frame buffers, in textures of the cache
+	vr::Presenter::get().resetRenderer();
 	textureCache().destroy();
 }

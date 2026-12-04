@@ -1128,6 +1128,29 @@ void gSPClipVertex(u32 v, SPVertex * spVtx)
 	}
 }
 
+const f32 * gSPGamePosition(const SPVertex & _vtx)
+{
+	if (_vtx.vrKind != 0 && (_vtx.modify & (MODIFY_XY | MODIFY_Z)) == 0)
+		return _vtx.vrClip;
+	return &_vtx.x;
+}
+
+u8 gSPGameClip(const SPVertex & _vtx)
+{
+	if (_vtx.vrKind == 0 || (_vtx.modify & (MODIFY_XY | MODIFY_Z)) != 0)
+		return _vtx.clip;
+	// gSPClipVertex's flags
+	const f32 * position = _vtx.vrClip;
+	u8 clip = 0;
+	const f32 scaledX = position[0] * dwnd().getAdjustScale();
+	if (scaledX > +position[3]) clip |= CLIP_POSX;
+	if (scaledX < -position[3]) clip |= CLIP_NEGX;
+	if (position[1] > +position[3]) clip |= CLIP_POSY;
+	if (position[1] < -position[3]) clip |= CLIP_NEGY;
+	if (position[3] < 0.01f) clip |= CLIP_W;
+	return clip;
+}
+
 template <u32 VNUM>
 void gSPTransformVertex(u32 v, SPVertex * spVtx, float mtx[4][4])
 {
@@ -1773,8 +1796,10 @@ void gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval)
 		return;
 	}
 
-	SPVertex & v = dwnd().getDrawer().getVertex(vtx);
-	const u32 zTest = u32((v.z / v.w) * 1023.0f);
+	// VR: the game's own position, so both eyes take the branch it takes (the
+	// detail level of a model)
+	const f32 * v = gSPGamePosition(dwnd().getDrawer().getVertex(vtx));
+	const u32 zTest = u32((v[2] / v[3]) * 1023.0f);
 	if (zTest > 0x03FF || zTest <= zval)
 		RSP.PC[RSP.PCi] = address;
 
@@ -1791,8 +1816,9 @@ void gSPBranchLessW( u32 branchdl, u32 vtx, u32 wval )
 		return;
 	}
 
-	SPVertex & v = dwnd().getDrawer().getVertex(vtx);
-	if (v.w < (float)wval)
+	// VR: the game's own position (see gSPBranchLessZ)
+	const f32 * v = gSPGamePosition(dwnd().getDrawer().getVertex(vtx));
+	if (v[3] < (float)wval)
 		RSP.PC[RSP.PCi] = address;
 
 	DebugMsg(DEBUG_NORMAL, "gSPBranchLessZ( 0x%08X, %i, %i );\n", branchdl, vtx, wval);
@@ -1933,6 +1959,16 @@ bool gSPCullVertices( u32 v0, u32 vn )
 		clip |= (~drawer.getVertex(i).clip) & CLIP_ALL;
 		if (clip == CLIP_ALL)
 			return false;
+	}
+	// VR: out of the eye's view, but the depth image the game reads back is
+	// drawn from its own camera (SoftwareRender)
+	if (vr::Stereo::get().drawsGameDepth()) {
+		clip = 0;
+		for (u32 i = v0; i <= vn; ++i) {
+			clip |= (~gSPGameClip(drawer.getVertex(i))) & CLIP_ALL;
+			if (clip == CLIP_ALL)
+				return false;
+		}
 	}
 	return true;
 }

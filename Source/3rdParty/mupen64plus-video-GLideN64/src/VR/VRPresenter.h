@@ -39,6 +39,9 @@ public:
 	void start();
 	// Before the context goes away.
 	void stop();
+	// Before the renderer drops its textures (window resized, settings
+	// applied): the copies made of them go too.
+	void resetRenderer();
 
 	// The headset is taking frames.
 	bool isPresenting() const;
