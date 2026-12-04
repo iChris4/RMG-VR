@@ -374,6 +374,20 @@ static l_Setting get_setting(SettingsID settingId)
         setting = {"", "RSP_Plugin", std::string("")};
         break;
 
+    case SettingsID::Game_VR_UnitsPerMeter:
+        setting = {"", "VR_UnitsPerMeter", 0.0f};
+        break;
+    case SettingsID::Game_VR_BackgroundMode:
+        setting = {"", "VR_BackgroundMode", std::string("Black")};
+        break;
+    case SettingsID::Game_VR_BackgroundScale:
+        setting = {"", "VR_BackgroundScale", 1.0f};
+        break;
+
+    case SettingsID::VR_UnitsPerMeter:
+        setting = {"VR", "UnitsPerMeter", 100.0f, "Game units per metre in immersive 3D (world scale); depends on the game"};
+        break;
+
     case SettingsID::KeyBinding_RemoveDuplicates:
         setting = {SETTING_SECTION_KEYBIND, "RemoveDuplicates", true};
         break;

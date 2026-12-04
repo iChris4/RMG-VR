@@ -2542,6 +2542,160 @@
                </item>
               </layout>
              </widget>
+             <widget class="QWidget" name="innerGameVRTab">
+              <attribute name="title">
+               <string>VR</string>
+              </attribute>
+              <layout class="QVBoxLayout" name="gameVRVerticalLayout">
+               <item>
+                <layout class="QHBoxLayout" name="gameVRUnitsPerMeterLayout">
+                 <item>
+                  <widget class="QLabel" name="gameVRUnitsPerMeterLabel">
+                   <property name="toolTip">
+                    <string>How many of the game&apos;s units make a metre in VR (world scale)</string>
+                   </property>
+                   <property name="text">
+                    <string>Units Per Meter</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QDoubleSpinBox" name="gameVRUnitsPerMeterSpinBox">
+                   <property name="toolTip">
+                    <string>How many of the game's units make a metre in VR. Larger values make the world smaller around you. Default: the VR setting for all games.</string>
+                   </property>
+                   <property name="specialValueText">
+                    <string>Default</string>
+                   </property>
+                   <property name="decimals">
+                    <number>2</number>
+                   </property>
+                   <property name="minimum">
+                    <double>0.000000</double>
+                   </property>
+                   <property name="maximum">
+                    <double>100000.000000</double>
+                   </property>
+                   <property name="stepType">
+                    <enum>QAbstractSpinBox::StepType::AdaptiveDecimalStepType</enum>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item>
+                <layout class="QHBoxLayout" name="gameVRBackgroundModeLayout">
+                 <item>
+                  <widget class="QLabel" name="gameVRBackgroundModeLabel">
+                   <property name="toolTip">
+                    <string>How the view is filled around the game&apos;s 2D background</string>
+                   </property>
+                   <property name="text">
+                    <string>Background Mode</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QComboBox" name="gameVRBackgroundModeComboBox">
+                   <property name="toolTip">
+                    <string>How the view is filled around a background the game draws in 2D before its 3D (a sky), which covers only the part of the view the game's camera sees:&#10;Black: nothing around it&#10;Fill: its average colour&#10;Scale: the background enlarged by the background size, black around it&#10;Stretch: its edges drawn out&#10;Sphere: its rows continued around you, like a skybox</string>
+                   </property>
+                   <item>
+                    <property name="text">
+                     <string>Black</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>Fill</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>Scale</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>Stretch</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>Sphere</string>
+                    </property>
+                   </item>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item>
+                <layout class="QHBoxLayout" name="gameVRBackgroundSizeLayout">
+                 <item>
+                  <widget class="QLabel" name="gameVRBackgroundSizeLabel">
+                   <property name="toolTip">
+                    <string>Enlarges the background</string>
+                   </property>
+                   <property name="text">
+                    <string>Background Size</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QDoubleSpinBox" name="gameVRBackgroundSizeSpinBox">
+                   <property name="toolTip">
+                    <string>Enlarges the background in every background mode but Black. At x1.00 it lines up with the game's 3D.</string>
+                   </property>
+                   <property name="prefix">
+                    <string>x</string>
+                   </property>
+                   <property name="decimals">
+                    <number>2</number>
+                   </property>
+                   <property name="minimum">
+                    <double>1.000000</double>
+                   </property>
+                   <property name="maximum">
+                    <double>8.000000</double>
+                   </property>
+                   <property name="singleStep">
+                    <double>0.050000</double>
+                   </property>
+                   <property name="value">
+                    <double>1.000000</double>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item>
+                <spacer name="gameVRVerticalSpacer">
+                 <property name="orientation">
+                  <enum>Qt::Orientation::Vertical</enum>
+                 </property>
+                 <property name="sizeHint" stdset="0">
+                  <size>
+                   <width>20</width>
+                   <height>128</height>
+                  </size>
+                 </property>
+                </spacer>
+               </item>
+               <item>
+                <widget class="QLabel" name="gameVRKeysLabel">
+                 <property name="text">
+                  <string>In the headset, with Num Lock on: numpad 7/9 change the background mode, 1/3 its size and -/+ the world scale. Numpad * opens the element picker, which places the HUD and other elements.</string>
+                 </property>
+                 <property name="textFormat">
+                  <enum>Qt::TextFormat::PlainText</enum>
+                 </property>
+                 <property name="wordWrap">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
             </widget>
            </item>
            <item>

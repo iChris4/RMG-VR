@@ -122,6 +122,14 @@ enum class SettingsID
     Game_INPUT_Plugin,
     Game_RSP_Plugin,
 
+    // Game VR Settings (read by the video plugin)
+    Game_VR_UnitsPerMeter,
+    Game_VR_BackgroundMode,
+    Game_VR_BackgroundScale,
+
+    // VR Settings (the core's VR section)
+    VR_UnitsPerMeter,
+
     // GUI KeyBindings
     KeyBinding_RemoveDuplicates,
     KeyBinding_StartROM,
