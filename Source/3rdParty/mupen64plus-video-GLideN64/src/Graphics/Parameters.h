@@ -64,6 +64,10 @@ namespace graphics {
 		extern EnableParam DEPTH_TEST;
 		extern EnableParam DEPTH_CLAMP;
 		extern EnableParam CLIP_DISTANCE0;
+		extern EnableParam CLIP_DISTANCE1;
+		extern EnableParam CLIP_DISTANCE2;
+		extern EnableParam CLIP_DISTANCE3;
+		extern EnableParam CLIP_DISTANCE4;
 		extern EnableParam DITHER;
 		extern EnableParam POLYGON_OFFSET_FILL;
 		extern EnableParam SCISSOR_TEST;

@@ -146,6 +146,8 @@ namespace opengl {
 
 		graphics::TextDrawerShaderProgram * createTextDrawerShader() override;
 
+		graphics::VRBackgroundShaderProgram * createVRBackgroundShader() override;
+
 		void resetShaderProgram() override;
 
 		void drawTriangles(const graphics::Context::DrawTriangleParameters & _params) override;

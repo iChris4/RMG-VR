@@ -787,15 +787,14 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
 		return;
 	}
 
-	// VR: the left eye walk is leaving a color image it drew: keep that eye.
-	// Selecting the same image again leaves nothing.
+	// VR: the left eye walk is leaving a color image: keep that eye, put the
+	// right eye's picture back. Selecting the same image again leaves nothing.
+	// A background still in the picture goes into the eye's view first.
 	vr::StereoFrames & stereoFrames = vr::StereoFrames::get();
-	if (m_pCurrent != nullptr && !m_pCurrent->m_isDepthBuffer && stereoFrames.isCapturing() &&
-		m_pCurrent->m_startAddress != _address &&
-		stereoFrames.wasEntered(m_pCurrent->m_startAddress)) {
-		vr::Presenter::get().trace("  left eye copy of %08x", m_pCurrent->m_startAddress);
-		stereoFrames.captureLeftEye(m_pCurrent);
-	}
+	if (m_pCurrent != nullptr && m_pCurrent->m_startAddress != _address)
+		vr::Stereo::get().finishBackground();
+	if (m_pCurrent != nullptr && stereoFrames.isCapturing() && m_pCurrent->m_startAddress != _address)
+		stereoFrames.leaveLeftEye(m_pCurrent);
 
 	if (m_pCurrent != nullptr &&
 		config.frameBufferEmulation.copyAuxToRDRAM != 0 &&
@@ -872,6 +871,8 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
 				m_pCurrent->m_originY = addrOffset / stride;
 				gSP.changed |= CHANGED_VIEWPORT;
 				gDP.changed |= CHANGED_SCISSOR;
+				// VR: still the same image
+				stereoFrames.enterLeftEye(m_pCurrent);
 				return;
 			} else if (isOverlappingBuffer(m_pCurrent)) {
 				m_pCurrent->m_endAddress = _address - 1;
@@ -941,20 +942,24 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
 	m_pCurrent->m_copied = false;
 	m_pCurrent->m_swapCount = wnd.getBuffersSwapCount();
 
-	// VR: remember which images the left eye walk drew; one drawn by a single
-	// walk has no left eye any more
+	// VR: the left eye walk goes on from the left eye's picture; an image drawn
+	// by a single walk has no left eye any more
 	if (vr::Stereo::get().eye() == vr::Eye::Mono)
 		stereoFrames.forget(m_pCurrent->m_startAddress);
 	else
-		stereoFrames.noteEntered(m_pCurrent->m_startAddress);
+		stereoFrames.enterLeftEye(m_pCurrent);
 
-	// VR: immersive pictures cover the eye's whole view, more than the game clears
+	// VR: immersive pictures cover the eye's whole view, more than the game
+	// clears: color, and depth, which games often clear only inside their
+	// screen border
 	const bool mainPicture = _width >= VI.width * 98 / 100 && _address != gDP.depthImageAddress;
 	if (vr::Presenter::get().noteColorImage(m_pCurrent->m_startAddress, _width, mainPicture)) {
 		gfxContext.bindFramebuffer(bufferTarget::FRAMEBUFFER, m_pCurrent->m_FBO);
 		gfxContext.enable(enable::SCISSOR_TEST, false);
 		gfxContext.clearColorBuffer(0.0f, 0.0f, 0.0f, 0.0f);
 		gfxContext.enable(enable::SCISSOR_TEST, true);
+		if (m_pCurrent->m_pDepthBuffer != nullptr)
+			wnd.getDrawer().clearDepthBuffer();
 		gDP.changed |= CHANGED_SCISSOR;
 	}
 }

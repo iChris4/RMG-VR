@@ -568,6 +568,100 @@ namespace glsl {
 		}
 	};
 
+	/*---------------VRBackgroundShaderPart-------------*/
+
+	// VR: the background as the game drew it in its picture (uTex0, mipmapped),
+	// seen at infinity from an eye whose view fills the picture being drawn:
+	// each pixel's direction in the game camera's frame (uEye), its tangents,
+	// and back to the game's picture (uProject). Outside the background's
+	// window: black, its mean colour, its edges drawn out, or a dome that
+	// continues its rows (see graphics::VRBackgroundParameters).
+	class VRBackgroundFragment : public ShaderPart
+	{
+	public:
+		VRBackgroundFragment(const opengl::GLInfo & _glinfo)
+		{
+			m_part =
+				"IN mediump vec2 vTexCoord0;												\n"
+				"uniform sampler2D uTex0;													\n"
+				"uniform highp vec2 uTexSize;												\n"
+				"uniform highp vec3 uEye[3];													\n"
+				"uniform highp vec4 uProject;												\n"
+				"uniform highp vec4 uTangents;												\n"
+				"uniform highp vec4 uWindow;												\n"
+				"uniform lowp int uMode;													\n"
+				"uniform highp float uLod;													\n"
+				"OUT lowp vec4 fragColor;													\n"
+				"highp vec2 vrUV(highp vec2 t)												\n"
+				"{																			\n"
+				"  return vec2(t.x * uProject.x + uProject.y, t.y * uProject.z + uProject.w) / uTexSize;	\n"
+				"}																			\n"
+				"lowp vec3 vrRowMean(highp float y)											\n"
+				"{																			\n"
+				"  highp float hw = min(0.0625 * (uWindow.z - uWindow.x), 0.5 * (uWindow.w - uWindow.y));\n"
+				"  y = clamp(y, uWindow.y + hw, uWindow.w - hw);\n"
+				"  lowp vec3 sum = vec3(0.0);												\n"
+				"  for (int i = 0; i < 8; ++i) {											\n"
+				"    highp float x = mix(uWindow.x, uWindow.z, (float(i) + 0.5) / 8.0);		\n"
+				"    sum += textureLod(uTex0, vec2(x, y) / uTexSize, max(uLod - 1.0, 0.0)).rgb;				\n"
+				"  }																		\n"
+				"  return sum * 0.125;														\n"
+				"}																			\n"
+				"void main()																\n"
+				"{																			\n"
+				"  highp vec3 q = vec3(vTexCoord0 * uTexSize, 1.0);\n"
+				"  highp vec3 d = vec3(dot(uEye[0], q), dot(uEye[1], q), dot(uEye[2], q));\n"
+				"  highp float front = -d.z;												\n"
+				"  highp vec2 t = d.xy / max(front, 1e-6);									\n"
+				"  highp vec2 uv = vrUV(t);													\n"
+				"  highp vec2 uvdx = dFdx(uv), uvdy = dFdy(uv);								\n"
+				"  if (front > 1e-6 && t.x >= uTangents.x && t.x <= uTangents.y &&			\n"
+				"      t.y >= uTangents.z && t.y <= uTangents.w) {							\n"
+				"    fragColor = vec4(textureGrad(uTex0, uv, uvdx, uvdy).rgb, 1.0);			\n"
+				"    return;																\n"
+				"  }																		\n"
+				"  if (uMode == 0) {														\n"
+				"    fragColor = vec4(0.0, 0.0, 0.0, 1.0);									\n"
+				"    return;																\n"
+				"  }																		\n"
+				"  if (uMode == 1) {														\n"
+				"    lowp vec3 sum = vec3(0.0);												\n"
+				"    for (int i = 0; i < 4; ++i) {											\n"
+				"      for (int j = 0; j < 4; ++j) {										\n"
+				"        highp vec2 p = mix(uWindow.xy, uWindow.zw, (vec2(float(i), float(j)) + 0.5) / 4.0);	\n"
+				"        sum += textureLod(uTex0, p / uTexSize, uLod).rgb;					\n"
+				"      }																	\n"
+				"    }																		\n"
+				"    fragColor = vec4(sum / 16.0, 1.0);										\n"
+				"    return;																\n"
+				"  }																		\n"
+				// The nearest direction of the window: yaw within its sides,
+				// then the elevation within its top and bottom
+				"  highp float yaw = atan(d.x, front);										\n"
+				"  highp float pitch = atan(d.y, length(d.xz));								\n"
+				"  highp float yawc = clamp(yaw, atan(uTangents.x), atan(uTangents.y));		\n"
+				"  highp float ty = tan(pitch) / cos(yawc);									\n"
+				"  highp vec2 tc = vec2(tan(yawc), clamp(ty, uTangents.z, uTangents.w));	\n"
+				"  highp vec2 uvc = vrUV(tc);\n"
+				"  highp float away = max(abs(yaw - yawc), abs(atan(ty) - atan(tc.y)));\n"
+				// The edge, sampled within the window: a bilinear sample of level L
+				// reaches 2^L texels each way, the window / 8 at uLod. (Blurring it
+				// more with distance frames the window.)
+				"  highp float lod = 1.0;\n"
+				"  highp float hw = min(exp2(lod - uLod) * 0.125 * (uWindow.z - uWindow.x),\n"
+				"    0.5 * min(uWindow.z - uWindow.x, uWindow.w - uWindow.y));\n"
+				"  highp vec2 pc = clamp(uvc * uTexSize, uWindow.xy + hw, uWindow.zw - hw);\n"
+				"  lowp vec3 edge = textureLod(uTex0, pc / uTexSize, lod).rgb;\n"
+				"  if (uMode == 2) {\n"
+				"    fragColor = vec4(edge, 1.0);\n"
+				"    return;\n"
+				"  }\n"
+				"  lowp vec3 row = vrRowMean(uvc.y * uTexSize.y);							\n"
+				"  fragColor = vec4(mix(edge, row, smoothstep(0.0, 0.25, away)), 1.0);		\n"
+			;
+		}
+	};
+
 	/*---------------SpecialShader-------------*/
 
 	template<class VertexBody, class FragmentBody, class Base = graphics::ShaderProgram>
@@ -931,6 +1025,49 @@ namespace glsl {
 		int m_colorLoc;
 	};
 
+	/*---------------VRBackgroundShader-------------*/
+
+	typedef SpecialShader<VertexShaderTexturedRect, VRBackgroundFragment, graphics::VRBackgroundShaderProgram> VRBackgroundShaderBase;
+
+	class VRBackgroundShader : public VRBackgroundShaderBase
+	{
+	public:
+		VRBackgroundShader(const opengl::GLInfo & _glinfo,
+			opengl::CachedUseProgram * _useProgram,
+			const ShaderPart * _vertexHeader,
+			const ShaderPart * _fragmentHeader,
+			const ShaderPart * _fragmentEnd)
+			: VRBackgroundShaderBase(_glinfo, _useProgram, _vertexHeader, _fragmentHeader, _fragmentEnd)
+		{
+			m_useProgram->useProgram(m_program);
+			glUniform1i(glGetUniformLocation(GLuint(m_program), "uTex0"), 0);
+			m_texSizeLoc = glGetUniformLocation(GLuint(m_program), "uTexSize");
+			m_eyeLoc = glGetUniformLocation(GLuint(m_program), "uEye");
+			m_projectLoc = glGetUniformLocation(GLuint(m_program), "uProject");
+			m_tangentsLoc = glGetUniformLocation(GLuint(m_program), "uTangents");
+			m_windowLoc = glGetUniformLocation(GLuint(m_program), "uWindow");
+			m_modeLoc = glGetUniformLocation(GLuint(m_program), "uMode");
+			m_lodLoc = glGetUniformLocation(GLuint(m_program), "uLod");
+			m_useProgram->useProgram(graphics::ObjectHandle::null);
+		}
+
+		void setParameters(const graphics::VRBackgroundParameters & _params) override
+		{
+			m_useProgram->useProgram(m_program);
+			glUniform2f(m_texSizeLoc, _params.texSize[0], _params.texSize[1]);
+			glUniform3fv(m_eyeLoc, 3, &_params.eye[0][0]);
+			glUniform4fv(m_projectLoc, 1, _params.project);
+			glUniform4fv(m_tangentsLoc, 1, _params.tangents);
+			glUniform4fv(m_windowLoc, 1, _params.window);
+			glUniform1i(m_modeLoc, _params.mode);
+			glUniform1f(m_lodLoc, _params.lod);
+		}
+
+	private:
+		int m_texSizeLoc = -1, m_eyeLoc = -1, m_projectLoc = -1, m_tangentsLoc = -1;
+		int m_windowLoc = -1, m_modeLoc = -1, m_lodLoc = -1;
+	};
+
 	/*---------------SpecialShadersFactory-------------*/
 
 	SpecialShadersFactory::SpecialShadersFactory(const opengl::GLInfo & _glinfo,
@@ -988,6 +1125,13 @@ namespace glsl {
 			return nullptr;
 
 		return new TexrectColorAndDepthDownscaleCopyShader(m_glinfo, m_useProgram, m_vertexHeader, m_fragmentHeader, m_fragmentEnd);
+	}
+
+	graphics::VRBackgroundShaderProgram * SpecialShadersFactory::createVRBackgroundShader() const
+	{
+		if (m_glinfo.isGLESX)
+			return nullptr;
+		return new VRBackgroundShader(m_glinfo, m_useProgram, m_vertexHeader, m_fragmentHeader, m_fragmentEnd);
 	}
 
 	graphics::ShaderProgram * SpecialShadersFactory::createGammaCorrectionShader() const

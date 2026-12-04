@@ -29,7 +29,8 @@ namespace graphics {
 		EglImage,
 		EglImageFramebuffer,
 		DualSourceBlending,
-		AsyncShaderCompilation
+		AsyncShaderCompilation,
+		ClipDistances   // combiner programs write gl_ClipDistance[0..4] (1..4: VR panel clip)
 	};
 
 	enum class ClampMode {
@@ -263,6 +264,8 @@ namespace graphics {
 
 		TextDrawerShaderProgram * createTextDrawerShader();
 
+		VRBackgroundShaderProgram * createVRBackgroundShader();
+
 		void resetShaderProgram();
 
 		/*---------------Draw-------------*/
@@ -317,6 +320,7 @@ namespace graphics {
 		static bool EglImageFramebuffer;
 		static bool DualSourceBlending;
 		static bool AsyncShaderCompilation;
+		static bool ClipDistances;
 
 	private:
 		std::unique_ptr<ContextImpl> m_impl;

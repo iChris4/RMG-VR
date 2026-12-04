@@ -150,6 +150,11 @@ public:
 	SPVertex & getCurrentDMAVertex();
 	u32 getDMAVerticesCount() const { return m_dmaVerticesNum; }
 
+	// VR: the DMA triangles collected so far are 2D on the virtual screen
+	// (vr::Stereo), drawn clipped to its edges. Reset by each draw.
+	void setDMAPanel(bool _panel) { m_vrPanelDMA = _panel; }
+	bool isDMAPanel() const { return m_vrPanelDMA; }
+
 	void updateScissor(FrameBuffer * _pBuffer) const;
 
 	DrawingState getDrawingState() const { return m_drawingState; }
@@ -221,6 +226,9 @@ private:
 	void _removeOSDMessage(OSDMessages::iterator _iter, Milliseconds _interval);
 
 	DrawingState m_drawingState{ DrawingState::Non };
+	// VR: the batch is 2D on the virtual screen (see setDMAPanel)
+	bool m_vrPanelTriangles = false;
+	bool m_vrPanelDMA = false;
 	TexturedRectParams m_texrectParams;
 
 	struct {

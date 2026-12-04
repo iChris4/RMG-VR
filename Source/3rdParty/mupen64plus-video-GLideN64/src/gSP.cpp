@@ -1091,6 +1091,11 @@ void gSPBillboardVertex(u32 v, SPVertex * spVtx)
 		vtx.y += vtx0.y;
 		vtx.z += vtx0.z;
 		vtx.w += vtx0.w;
+		// VR: the game's position too, for placing it again (vr::Stereo)
+		vtx.vrClip[0] += vtx0.vrClip[0];
+		vtx.vrClip[1] += vtx0.vrClip[1];
+		vtx.vrClip[2] += vtx0.vrClip[2];
+		vtx.vrClip[3] += vtx0.vrClip[3];
 	}
 #else
 	if (VNUM == 1) {
@@ -1167,16 +1172,26 @@ void gSPProcessVertex(u32 v, SPVertex * spVtx)
 		vPos[i][2] = vtx.z;
 		vPos[i][3] = 0.0f;
 		vtx.modify = 0;
+		vtx.vrPlace = 0;
+		vtx.vrKind = 0;
 	}
 
 	gSPTransformVertex<VNUM>(v, spVtx, gSP.matrix.combined );
 
 	// VR: into the eye's view, before clipping so clip flags follow the eye.
-	// Billboard vertices get the linear part only: the anchor added next was
-	// moved already.
+	// Billboard vertices are offsets from the anchor (vertex 0) added next,
+	// which was moved already. The game's position is kept for placing the
+	// vertex again when it is drawn (per element rules).
+	for (u32 i = 0; i < VNUM; ++i) {
+		SPVertex & vtx = spVtx[v + i];
+		vtx.vrClip[0] = vtx.x;
+		vtx.vrClip[1] = vtx.y;
+		vtx.vrClip[2] = vtx.z;
+		vtx.vrClip[3] = vtx.w;
+	}
 	vr::Stereo & stereo = vr::Stereo::get();
 	if (stereo.isActive())
-		stereo.processVertices(&spVtx[v], VNUM, gSP.matrix.billboard != 0);
+		stereo.processVertices(&spVtx[v], VNUM, gSP.matrix.billboard != 0 ? &spVtx[0] : nullptr);
 
 	if (gSP.matrix.billboard)
 		gSPBillboardVertex<VNUM>(v, spVtx);
@@ -1865,6 +1880,15 @@ void gSPDMATriangles( u32 tris, u32 n ){
 			++triangles;
 			continue;
 		}
+		// VR: 2D on the virtual screen is drawn apart, clipped to its edges
+		const vr::Stereo & stereo = vr::Stereo::get();
+		const bool panel = stereo.onPanel(drawer.getVertex(v0)) || stereo.onPanel(drawer.getVertex(v1)) ||
+			stereo.onPanel(drawer.getVertex(v2));
+		if (panel != drawer.isDMAPanel() && pVtx != drawer.getDMAVerticesData()) {
+			drawer.drawDMATriangles(static_cast<u32>(pVtx - drawer.getDMAVerticesData()));
+			pVtx = drawer.getDMAVerticesData();
+		}
+		drawer.setDMAPanel(panel);
 		*pVtx = drawer.getVertex(v0);
 		pVtx->s = _FIXED2FLOAT(triangles->s0, 5);
 		pVtx->t = _FIXED2FLOAT(triangles->t0, 5);

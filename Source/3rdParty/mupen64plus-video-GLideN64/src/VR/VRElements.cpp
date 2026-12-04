@@ -1,0 +1,816 @@
+#include "VRElements.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cinttypes>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+#include "Combiner.h"
+#include "gDP.h"
+#include "Log.h"
+#include "Textures.h"
+#include "Graphics/CombinerProgram.h"
+#include "VR/VRCoreApi.h"
+#include "VR/VRKeys.h"
+
+namespace vr {
+
+namespace {
+
+// Fill mode rects and copy mode draws do not use the combiner
+constexpr u64 FillColorMark = 0x8000000000000000ull;
+constexpr u64 CopyModeMark = 0x4000000000000000ull;
+constexpr u64 FrameBufferMark = 0xFB00000000000000ull;
+
+u64 _milliseconds()
+{
+	using namespace std::chrono;
+	return static_cast<u64>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+const char * _kindName(ElementKind _kind)
+{
+	switch (_kind) {
+	case ElementKind::Scene: return "Scene";
+	case ElementKind::Inset: return "Inset";
+	case ElementKind::Flat: return "Flat";
+	case ElementKind::TexRect: return "TexRect";
+	case ElementKind::FillRect: return "FillRect";
+	default: return "None";
+	}
+}
+
+const char * _kindText(ElementKind _kind)
+{
+	switch (_kind) {
+	case ElementKind::Scene: return "3D";
+	case ElementKind::Inset: return "3D inset";
+	case ElementKind::Flat: return "flat tris";
+	case ElementKind::TexRect: return "tex rect";
+	case ElementKind::FillRect: return "fill rect";
+	default: return "?";
+	}
+}
+
+const char * _placementName(Placement _placement)
+{
+	switch (_placement) {
+	case Placement::Scene: return "Scene";
+	case Placement::Screen: return "Screen";
+	case Placement::Background: return "Background";
+	case Placement::WholeView: return "WholeView";
+	case Placement::Hidden: return "Hidden";
+	default: return "Auto";
+	}
+}
+
+const char * _placementText(Placement _placement)
+{
+	switch (_placement) {
+	case Placement::Scene: return "world";
+	case Placement::Screen: return "screen";
+	case Placement::Background: return "background";
+	case Placement::WholeView: return "whole view";
+	case Placement::Hidden: return "hidden";
+	default: return "auto";
+	}
+}
+
+const char * _matchName(Match _match)
+{
+	switch (_match) {
+	case Match::Texture: return "Texture";
+	case Match::Combiner: return "Combiner";
+	default: return "TextureCombiner";
+	}
+}
+
+const char * _matchText(Match _match)
+{
+	switch (_match) {
+	case Match::Texture: return "tex";
+	case Match::Combiner: return "cmb";
+	default: return "tex+cmb";
+	}
+}
+
+// A 64-bit key in 8 hex digits, for the picker's text
+u32 _short(u64 _value)
+{
+	return static_cast<u32>(_value ^ (_value >> 32));
+}
+
+const char * _backgroundName(BackgroundMode _mode)
+{
+	switch (_mode) {
+	case BackgroundMode::Fill: return "Fill";
+	case BackgroundMode::Scale: return "Scale";
+	case BackgroundMode::Stretch: return "Stretch";
+	case BackgroundMode::Sphere: return "Sphere";
+	default: return "Black";
+	}
+}
+
+template <typename T>
+bool _parse(const std::string & _name, T _count, const char * (*_nameOf)(T), T & _value)
+{
+	for (u32 i = 0; i < static_cast<u32>(_count); ++i) {
+		const T value = static_cast<T>(i);
+		if (_name == _nameOf(value)) {
+			_value = value;
+			return true;
+		}
+	}
+	return false;
+}
+
+ElementKind _kindCount() { return static_cast<ElementKind>(static_cast<u32>(ElementKind::FillRect) + 1); }
+Placement _placementCount() { return static_cast<Placement>(static_cast<u32>(Placement::Hidden) + 1); }
+
+// Placements a rule can ask for, in the order the picker steps through them
+const Placement s_rulePlacements[] = {
+	Placement::Auto, Placement::Screen, Placement::Background, Placement::WholeView, Placement::Hidden
+};
+constexpr int RulePlacementCount = static_cast<int>(sizeof(s_rulePlacements) / sizeof(s_rulePlacements[0]));
+
+// Scripted keys for tests (M64P_VR_KEYS="frame:keys,..."): the keypad keys
+// as typed (*, 0-9, '.', '-', '+'), pressed on that game frame.
+Key _keyOf(char _c, bool & _valid)
+{
+	_valid = true;
+	switch (_c) {
+	case '*': return Key::Picker;
+	case '4': return Key::Previous;
+	case '6': return Key::Next;
+	case '8': return Key::PlaceNext;
+	case '2': return Key::PlacePrevious;
+	case '5': return Key::Match;
+	case '0': return Key::Clear;
+	case '.': return Key::Scope;
+	case '7': return Key::BackgroundPrevious;
+	case '9': return Key::BackgroundNext;
+	case '1': return Key::Smaller;
+	case '3': return Key::Larger;
+	case '-': return Key::WorldSmaller;
+	case '+': return Key::WorldLarger;
+	default: _valid = false; return Key::Spare;
+	}
+}
+
+} // namespace
+
+static_assert(static_cast<u32>(Key::Count) == 15, "Elements::KeyCount");
+
+bool Signature::matches(const Signature & _draw, Match _match) const
+{
+	if (kind != _draw.kind || after3D != _draw.after3D)
+		return false;
+	switch (_match) {
+	case Match::Texture: return texture == _draw.texture;
+	case Match::Combiner: return combiner == _draw.combiner;
+	default: return texture == _draw.texture && combiner == _draw.combiner;
+	}
+}
+
+Elements & Elements::get()
+{
+	static Elements elements;
+	return elements;
+}
+
+// ------------------------------------------------------------- game file
+
+void Elements::startGame(const char * _romName)
+{
+	std::string name = _romName != nullptr ? _romName : "";
+	for (char & c : name) {
+		const bool keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_';
+		if (!keep)
+			c = '_';
+	}
+	while (!name.empty() && name.back() == ' ')
+		name.pop_back();
+	while (!name.empty() && name.front() == ' ')
+		name.erase(name.begin());
+	if (name.empty())
+		name = "UNKNOWN";
+
+	m_romName = name;
+	m_rules.clear();
+	m_backgroundMode = BackgroundMode::Black;
+	m_backgroundScale = 1.0f;
+	m_unitsPerMeter = 0.0f;
+	m_frame.clear();
+	m_last.clear();
+	m_picker = false;
+	m_haveSelection = false;
+	m_frames = 0;
+	m_script.clear();
+	m_testFile = std::getenv("M64P_VR_RULES_DIR") != nullptr;
+	m_gameSection = !m_testFile && coreApi().GameSection != nullptr ? coreApi().GameSection() : std::string();
+	m_gameSavePending = false;
+	m_nextGameSync = 0;
+	m_notice.clear();
+	m_noticeUntil = 0;
+	_load();
+	_loadGame();
+	LOG(LOG_MINIMAL, "VR: %u element rules for %s; background %s x%.2f, %s units/m (game settings in %s)",
+		static_cast<u32>(m_rules.size()), m_romName.c_str(), _backgroundName(m_backgroundMode), m_backgroundScale,
+		m_unitsPerMeter > 0.0f ? std::to_string(m_unitsPerMeter).c_str() : "default",
+		m_testFile ? "the test file" : (m_gameSection.empty() ? "nowhere" : m_gameSection.c_str()));
+
+	// Tests: picker keys on given frames
+	if (const char * script = std::getenv("M64P_VR_KEYS")) {
+		std::stringstream list(script);
+		std::string item;
+		while (std::getline(list, item, ',')) {
+			const size_t colon = item.find(':');
+			if (colon == std::string::npos)
+				continue;
+			ScriptedKeys keys;
+			keys.frame = static_cast<u32>(std::strtoul(item.substr(0, colon).c_str(), nullptr, 10));
+			keys.keys = item.substr(colon + 1);
+			m_script.push_back(keys);
+		}
+	}
+}
+
+std::string Elements::_path() const
+{
+	std::string dir;
+	if (const char * testDir = std::getenv("M64P_VR_RULES_DIR")) {
+		dir = testDir;
+	} else {
+		const char * config = coreApi().UserConfigPath != nullptr ? coreApi().UserConfigPath() : nullptr;
+		if (config == nullptr || config[0] == 0)
+			return std::string();
+		dir = config;
+		if (dir.back() != '/' && dir.back() != '\\')
+			dir += '/';
+		dir += "GLideN64-VR";
+	}
+	if (dir.back() != '/' && dir.back() != '\\')
+		dir += '/';
+	return dir + m_romName + ".ini";
+}
+
+void Elements::_load()
+{
+	const std::string path = _path();
+	std::ifstream file(path);
+	if (!file.is_open())
+		return;
+
+	std::string line, section;
+	while (std::getline(file, line)) {
+		if (!line.empty() && line.back() == '\r')
+			line.pop_back();
+		if (line.empty() || line[0] == '#' || line[0] == ';')
+			continue;
+		if (line[0] == '[') {
+			section = line;
+			continue;
+		}
+		if (section == "[Game]" && m_testFile) {
+			const size_t equal = line.find('=');
+			if (equal == std::string::npos)
+				continue;
+			const std::string key = line.substr(0, equal);
+			const std::string value = line.substr(equal + 1);
+			if (key == "BackgroundMode")
+				_parse(value, BackgroundMode::Count, _backgroundName, m_backgroundMode);
+			else if (key == "BackgroundScale")
+				m_backgroundScale = std::max(1.0f, std::min(static_cast<f32>(std::atof(value.c_str())), 8.0f));
+			else if (key == "UnitsPerMeter")
+				m_unitsPerMeter = std::max(0.0f, static_cast<f32>(std::atof(value.c_str())));
+		} else if (section == "[Elements]") {
+			// kind after3D texture combiner match placement
+			std::stringstream fields(line);
+			std::string kind, texture, combiner, match, placement;
+			int after3D = 0;
+			if (!(fields >> kind >> after3D >> texture >> combiner >> match >> placement))
+				continue;
+			Rule rule;
+			if (!_parse(kind, _kindCount(), _kindName, rule.signature.kind) ||
+				!_parse(match, Match::Count, _matchName, rule.match) ||
+				!_parse(placement, _placementCount(), _placementName, rule.placement) ||
+				rule.placement == Placement::Auto)
+				continue;
+			rule.signature.after3D = after3D != 0;
+			rule.signature.texture = std::strtoull(texture.c_str(), nullptr, 16);
+			rule.signature.combiner = std::strtoull(combiner.c_str(), nullptr, 16);
+			m_rules.push_back(rule);
+		}
+	}
+	_sortRules();
+}
+
+void Elements::_save() const
+{
+	const std::string path = _path();
+	if (path.empty())
+		return;
+	std::error_code error;
+	std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
+	std::ofstream file(path, std::ios::trunc);
+	if (!file.is_open()) {
+		LOG(LOG_WARNING, "VR: cannot write %s", path.c_str());
+		return;
+	}
+	char text[256];
+	file << "# GLideN64 VR element rules for " << m_romName << ", written by the element picker\n";
+	if (m_testFile) {
+		file << "[Game]\n";
+		file << "BackgroundMode=" << _backgroundName(m_backgroundMode) << "\n";
+		std::snprintf(text, sizeof(text), "BackgroundScale=%.2f\nUnitsPerMeter=%.3g\n", m_backgroundScale, m_unitsPerMeter);
+		file << text;
+	}
+	file << "[Elements]\n";
+	file << "# kind after3D texture combiner match placement\n";
+	for (const Rule & rule : m_rules) {
+		std::snprintf(text, sizeof(text), "%s %d %016" PRIX64 " %016" PRIX64 " %s %s\n", _kindName(rule.signature.kind),
+			rule.signature.after3D ? 1 : 0, rule.signature.texture, rule.signature.combiner,
+			_matchName(rule.match), _placementName(rule.placement));
+		file << text;
+	}
+}
+
+// ------------------------------------------------------- game settings
+
+namespace {
+const char * const KeyBackgroundMode = "VR_BackgroundMode";
+const char * const KeyBackgroundScale = "VR_BackgroundScale";
+const char * const KeyUnitsPerMeter = "VR_UnitsPerMeter";
+}
+
+// Missing keys are the defaults: the frontend writes only what differs
+void Elements::_loadGame()
+{
+	const CoreApi & api = coreApi();
+	if (m_testFile || m_gameSection.empty() || api.GetGameString == nullptr || api.GetGameFloat == nullptr)
+		return;   // test file: read with the rules; no section: the keys' changes stay for the session
+	BackgroundMode mode = BackgroundMode::Black;
+	f32 scale = 1.0f, unitsPerMeter = 0.0f;
+	std::string name;
+	if (api.GetGameString(m_gameSection, KeyBackgroundMode, name))
+		_parse(name, BackgroundMode::Count, _backgroundName, mode);
+	float value = 0.0f;
+	if (api.GetGameFloat(m_gameSection, KeyBackgroundScale, value) && value > 0.0f)
+		scale = std::max(1.0f, std::min(value, 8.0f));
+	if (api.GetGameFloat(m_gameSection, KeyUnitsPerMeter, value))
+		unitsPerMeter = std::max(0.0f, value);
+	m_backgroundMode = mode;
+	m_backgroundScale = scale;
+	m_unitsPerMeter = unitsPerMeter;
+}
+
+// Into the config at once, to the file at the next sync
+void Elements::_saveGame()
+{
+	if (m_testFile) {
+		_save();
+		return;
+	}
+	const CoreApi & api = coreApi();
+	if (m_gameSection.empty() || api.SetGameString == nullptr || api.SetGameFloat == nullptr)
+		return;
+	api.SetGameString(m_gameSection, KeyBackgroundMode, _backgroundName(m_backgroundMode));
+	api.SetGameFloat(m_gameSection, KeyBackgroundScale, m_backgroundScale);
+	api.SetGameFloat(m_gameSection, KeyUnitsPerMeter, m_unitsPerMeter);
+	m_gameSavePending = true;
+}
+
+// Every second: changes written to the file, and those the frontend made read
+void Elements::_syncGame()
+{
+	const u64 now = _milliseconds();
+	if (now < m_nextGameSync)
+		return;
+	m_nextGameSync = now + 1000;
+	if (m_gameSavePending && coreApi().SaveGameSection != nullptr)
+		coreApi().SaveGameSection(m_gameSection);
+	m_gameSavePending = false;
+	_loadGame();
+}
+
+void Elements::_notice(const char * _format, ...)
+{
+	char text[160];
+	va_list args;
+	va_start(args, _format);
+	std::vsnprintf(text, sizeof(text), _format, args);
+	va_end(args);
+	m_notice = text;
+	m_noticeUntil = _milliseconds() + 3000;
+	LOG(LOG_MINIMAL, "%s", text);   // the notices start with "VR"
+}
+
+bool Elements::overlayOn() const
+{
+	return m_picker || (!m_notice.empty() && _milliseconds() < m_noticeUntil);
+}
+
+// ---------------------------------------------------------------- rules
+
+// Rules matching more of the signature come first
+void Elements::_sortRules()
+{
+	std::stable_sort(m_rules.begin(), m_rules.end(), [](const Rule & _a, const Rule & _b) {
+		return static_cast<u32>(_a.match) < static_cast<u32>(_b.match);
+	});
+}
+
+const Elements::Rule * Elements::_rule(const Signature & _draw) const
+{
+	for (const Rule & rule : m_rules) {
+		if (rule.signature.matches(_draw, rule.match))
+			return &rule;
+	}
+	return nullptr;
+}
+
+Elements::Rule * Elements::_exactRule(const Signature & _signature)
+{
+	for (Rule & rule : m_rules) {
+		if (rule.signature == _signature)
+			return &rule;
+	}
+	return nullptr;
+}
+
+f32 Elements::unitsPerMeter(f32 _configured)
+{
+	m_configuredUnitsPerMeter = _configured;
+	return m_unitsPerMeter > 0.0f ? m_unitsPerMeter : _configured;
+}
+
+// ---------------------------------------------------------------- draws
+
+Signature Elements::_signature(ElementKind _kind, bool _after3D) const
+{
+	Signature signature;
+	signature.kind = _kind;
+	signature.after3D = _after3D;
+	if (gDP.otherMode.cycleType == G_CYC_FILL) {
+		signature.combiner = FillColorMark | gDP.fillColor.color;
+		return signature;
+	}
+	signature.combiner = gDP.otherMode.cycleType == G_CYC_COPY ? CopyModeMark : gDP.combine.mux;
+
+	const graphics::CombinerProgram * combiner = currentCombiner();
+	const TextureCache & cache = textureCache();
+	for (u32 t = 0; t < 2; ++t) {
+		if (combiner == nullptr || !combiner->usesTile(t) || cache.current[t] == nullptr)
+			continue;
+		const CachedTexture * texture = cache.current[t];
+		// A frame buffer used as a texture has no fixed contents: its size
+		signature.texture = texture->frameBufferTexture != CachedTexture::fbNone
+			? FrameBufferMark | (static_cast<u64>(texture->width) << 16) | texture->height
+			: texture->crc;
+		break;
+	}
+	return signature;
+}
+
+Placement Elements::draw(ElementKind _kind, bool _after3D, bool _leftEye, Placement _automatic, const f32 _bounds[4])
+{
+	const Signature signature = _signature(_kind, _after3D);
+
+	if (_leftEye) {
+		Entry * entry = nullptr;
+		for (Entry & e : m_frame) {
+			if (e.signature == signature) {
+				entry = &e;
+				break;
+			}
+		}
+		if (entry == nullptr && m_frame.size() < MaxEntries) {
+			m_frame.emplace_back();
+			entry = &m_frame.back();
+			entry->signature = signature;
+			entry->automatic = _automatic;
+			entry->bounds[0] = entry->bounds[1] = 1e9f;
+			entry->bounds[2] = entry->bounds[3] = -1e9f;
+		}
+		if (entry != nullptr) {
+			++entry->draws;
+			if (_bounds[0] <= _bounds[2] && _bounds[1] <= _bounds[3]) {
+				entry->bounds[0] = std::min(entry->bounds[0], _bounds[0]);
+				entry->bounds[1] = std::min(entry->bounds[1], _bounds[1]);
+				entry->bounds[2] = std::max(entry->bounds[2], _bounds[2]);
+				entry->bounds[3] = std::max(entry->bounds[3], _bounds[3]);
+			}
+		}
+	}
+
+	// The picked element blinks, with all the draws its rule would match
+	if (m_picker && m_haveSelection && m_blinkOff) {
+		const Rule * rule = nullptr;
+		for (const Rule & r : m_rules) {
+			if (r.signature == m_selected) {
+				rule = &r;
+				break;
+			}
+		}
+		if (m_selected.matches(signature, rule != nullptr ? rule->match : m_match))
+			return Placement::Hidden;
+	}
+
+	const Rule * rule = _rule(signature);
+	return rule != nullptr ? rule->placement : Placement::Auto;
+}
+
+void Elements::endFrame()
+{
+	++m_frames;
+	if (!m_frame.empty()) {
+		m_last.swap(m_frame);
+		m_frame.clear();
+	}
+	// Both eyes of a frame blink together: 0.4 s shown, 0.2 s hidden
+	m_blinkOff = _milliseconds() % 600 >= 400;
+}
+
+// ---------------------------------------------------------------- picker
+
+bool Elements::_listed(const Entry & _entry) const
+{
+	return m_all || _entry.signature.kind != ElementKind::Scene;
+}
+
+const Elements::Entry * Elements::_selectedEntry() const
+{
+	if (!m_haveSelection)
+		return nullptr;
+	for (const Entry & entry : m_last) {
+		if (entry.signature == m_selected)
+			return &entry;
+	}
+	return nullptr;
+}
+
+void Elements::_select(int _step)
+{
+	std::vector<const Entry *> listed;
+	for (const Entry & entry : m_last) {
+		if (_listed(entry))
+			listed.push_back(&entry);
+	}
+	if (listed.empty())
+		return;
+	int index = -1;
+	for (size_t i = 0; i < listed.size(); ++i) {
+		if (m_haveSelection && listed[i]->signature == m_selected)
+			index = static_cast<int>(i);
+	}
+	const int count = static_cast<int>(listed.size());
+	if (index < 0)
+		index = _step >= 0 ? 0 : count - 1;
+	else
+		index = ((index + _step) % count + count) % count;
+	m_selected = listed[index]->signature;
+	m_haveSelection = true;
+	if (const Rule * rule = _exactRule(m_selected))
+		m_match = rule->match;
+}
+
+void Elements::_setPlacement(int _step)
+{
+	if (!m_haveSelection)
+		return;
+	Rule * rule = _exactRule(m_selected);
+	int index = 0;
+	if (rule != nullptr) {
+		for (int i = 0; i < RulePlacementCount; ++i) {
+			if (s_rulePlacements[i] == rule->placement)
+				index = i;
+		}
+	}
+	index = ((index + _step) % RulePlacementCount + RulePlacementCount) % RulePlacementCount;
+	const Placement placement = s_rulePlacements[index];
+	if (placement == Placement::Auto) {
+		_clearRule();
+		return;
+	}
+	if (rule == nullptr) {
+		Rule added;
+		added.signature = m_selected;
+		added.match = m_match;
+		m_rules.push_back(added);
+		rule = &m_rules.back();
+	}
+	rule->placement = placement;
+	_sortRules();
+	_save();
+}
+
+void Elements::_setMatch()
+{
+	m_match = static_cast<Match>((static_cast<u32>(m_match) + 1) % static_cast<u32>(Match::Count));
+	if (!m_haveSelection)
+		return;
+	if (Rule * rule = _exactRule(m_selected)) {
+		rule->match = m_match;
+		_sortRules();
+		_save();
+	}
+}
+
+void Elements::_clearRule()
+{
+	if (!m_haveSelection)
+		return;
+	const size_t before = m_rules.size();
+	m_rules.erase(std::remove_if(m_rules.begin(), m_rules.end(),
+		[this](const Rule & _rule) { return _rule.signature == m_selected; }), m_rules.end());
+	if (m_rules.size() != before)
+		_save();
+}
+
+void Elements::pollKeys()
+{
+	bool down[static_cast<int>(Key::Count)] = {};
+	const bool read = readKeys(down);
+
+	// Scripted presses for tests, once on their frame
+	std::string scripted;
+	for (const ScriptedKeys & keys : m_script) {
+		if (keys.frame == m_frames && m_scriptDone != m_frames)
+			scripted += keys.keys;
+	}
+	if (!scripted.empty())
+		m_scriptDone = m_frames;
+
+	const u64 now = _milliseconds();
+	std::vector<Key> pressed;
+	for (char c : scripted) {
+		bool valid = false;
+		const Key key = _keyOf(c, valid);
+		if (valid)
+			pressed.push_back(key);
+	}
+	if (read) {
+		for (int i = 0; i < static_cast<int>(Key::Count); ++i) {
+			const Key key = static_cast<Key>(i);
+			const bool repeats = key == Key::Previous || key == Key::Next || key == Key::Smaller || key == Key::Larger ||
+				key == Key::WorldSmaller || key == Key::WorldLarger;
+			if (down[i] && !m_down[i]) {
+				pressed.push_back(key);
+				m_repeatAt[i] = now + 400;
+			} else if (down[i] && repeats && now >= m_repeatAt[i]) {
+				pressed.push_back(key);
+				m_repeatAt[i] = now + 80;
+			}
+			m_down[i] = down[i];
+		}
+	}
+
+	for (Key key : pressed) {
+		if (key == Key::Picker) {
+			m_picker = !m_picker;
+			if (m_picker && !m_haveSelection)
+				_select(1);
+			LOG(LOG_MINIMAL, "VR: element picker %s", m_picker ? "on" : "off");
+			if (m_picker)
+				_logList();
+			continue;
+		}
+		// The game's settings, at any time
+		switch (key) {
+		case Key::BackgroundPrevious:
+		case Key::BackgroundNext: {
+			const u32 count = static_cast<u32>(BackgroundMode::Count);
+			const u32 step = key == Key::BackgroundNext ? 1 : count - 1;
+			m_backgroundMode = static_cast<BackgroundMode>((static_cast<u32>(m_backgroundMode) + step) % count);
+			_saveGame();
+			_notice("VR background: %s x%.2f   (7 9 mode, 1 3 size)", _backgroundName(m_backgroundMode), m_backgroundScale);
+			continue;
+		}
+		case Key::Smaller:
+		case Key::Larger:
+			m_backgroundScale *= key == Key::Larger ? 1.1f : 1.0f / 1.1f;
+			m_backgroundScale = std::max(1.0f, std::min(m_backgroundScale, 8.0f));
+			_saveGame();
+			_notice("VR background: %s x%.2f   (7 9 mode, 1 3 size)", _backgroundName(m_backgroundMode), m_backgroundScale);
+			continue;
+		case Key::WorldSmaller:
+		case Key::WorldLarger: {
+			// More game units per metre makes the world smaller
+			const f32 current = m_unitsPerMeter > 0.0f ? m_unitsPerMeter : m_configuredUnitsPerMeter;
+			m_unitsPerMeter = current * (key == Key::WorldSmaller ? 1.1f : 1.0f / 1.1f);
+			m_unitsPerMeter = std::max(0.01f, std::min(m_unitsPerMeter, 100000.0f));
+			_saveGame();
+			_notice("VR world scale: %.4g units/m   (- + to change)", m_unitsPerMeter);
+			continue;
+		}
+		default:
+			break;
+		}
+		if (!m_picker)
+			continue;
+		switch (key) {
+		case Key::Previous: _select(-1); break;
+		case Key::Next: _select(1); break;
+		case Key::PlaceNext: _setPlacement(1); break;
+		case Key::PlacePrevious: _setPlacement(-1); break;
+		case Key::Match: _setMatch(); break;
+		case Key::Clear: _clearRule(); break;
+		case Key::Scope:
+			m_all = !m_all;
+			if (const Entry * entry = _selectedEntry()) {
+				if (!_listed(*entry))
+					_select(1);
+			}
+			break;
+		default:
+			break;
+		}
+	}
+	_syncGame();
+}
+
+// The last frame's elements, in the log: to find them in the picker or in the game's file
+void Elements::_logList() const
+{
+	u32 index = 0;
+	for (const Entry & entry : m_last) {
+		const Signature & s = entry.signature;
+		const Rule * rule = _rule(s);
+		LOG(LOG_MINIMAL, "VR:  element %u: %s %s %016" PRIX64 " %016" PRIX64 ", %u draws, %.0f,%.0f - %.0f,%.0f, auto %s%s%s",
+			++index, _kindName(s.kind), s.after3D ? "after3D" : "before3D", s.texture, s.combiner, entry.draws,
+			entry.bounds[0], entry.bounds[1], entry.bounds[2], entry.bounds[3], _placementName(entry.automatic),
+			rule != nullptr ? ", rule " : "", rule != nullptr ? _placementName(rule->placement) : "");
+	}
+}
+
+void Elements::status(std::vector<std::string> & _lines) const
+{
+	_lines.clear();
+	if (!m_picker) {
+		if (overlayOn())
+			_lines.push_back(m_notice);
+		return;
+	}
+	char text[160];
+
+	u32 count = 0, index = 0;
+	for (const Entry & entry : m_last) {
+		if (!_listed(entry))
+			continue;
+		++count;
+		if (m_haveSelection && entry.signature == m_selected)
+			index = count;
+	}
+	std::snprintf(text, sizeof(text), "VR elements %u/%u (%s)", index, count, m_all ? "2D+3D" : "2D");
+	_lines.emplace_back(text);
+
+	const Entry * entry = _selectedEntry();
+	if (!m_haveSelection) {
+		_lines.emplace_back("nothing picked");
+	} else {
+		const Signature & s = m_selected;
+		if (entry != nullptr) {
+			std::snprintf(text, sizeof(text), "%s %s 3D, %u draw%s, %.0fx%.0f at %.0f,%.0f", _kindText(s.kind),
+				s.after3D ? "after" : "before", entry->draws, entry->draws == 1 ? "" : "s",
+				entry->bounds[2] - entry->bounds[0], entry->bounds[3] - entry->bounds[1], entry->bounds[0], entry->bounds[1]);
+		} else {
+			std::snprintf(text, sizeof(text), "%s %s 3D, not drawn now", _kindText(s.kind), s.after3D ? "after" : "before");
+		}
+		_lines.emplace_back(text);
+		std::snprintf(text, sizeof(text), "tex %08X  cmb %08X", _short(s.texture), _short(s.combiner));
+		_lines.emplace_back(text);
+
+		const Rule * exact = nullptr;
+		for (const Rule & r : m_rules) {
+			if (r.signature == s)
+				exact = &r;
+		}
+		const Rule * applied = _rule(s);
+		const Placement automatic = entry != nullptr ? entry->automatic : Placement::Auto;
+		if (exact != nullptr) {
+			std::snprintf(text, sizeof(text), "place: %s (rule on %s, auto %s)", _placementText(exact->placement),
+				_matchText(exact->match), _placementText(automatic));
+		} else if (applied != nullptr) {
+			std::snprintf(text, sizeof(text), "place: %s (other rule, auto %s)", _placementText(applied->placement),
+				_placementText(automatic));
+		} else {
+			std::snprintf(text, sizeof(text), "place: auto = %s (new rule on %s)", _placementText(automatic),
+				_matchText(m_match));
+		}
+		_lines.emplace_back(text);
+	}
+
+	std::snprintf(text, sizeof(text), "bg %s x%.2f   world %.3g units/m", _backgroundName(m_backgroundMode),
+		m_backgroundScale, m_unitsPerMeter > 0.0f ? m_unitsPerMeter : m_configuredUnitsPerMeter);
+	_lines.emplace_back(text);
+	_lines.emplace_back("4 6 pick  8 2 place  5 match  0 auto  . 3D");
+	_lines.emplace_back("7 9 bg  1 3 bg size  - + world  * close");
+}
+
+} // namespace vr

@@ -50,6 +50,8 @@ public:
 			std::stringstream ss;
 			ss << "#version " << Utils::to_string(_glinfo.majorVersion) << Utils::to_string(_glinfo.minorVersion) << "0 core " << std::endl;
 			ss << "# define IN in" << std::endl << "# define OUT out" << std::endl;
+			// VR: the edges of the virtual screen, for 2D placed on it (vr::Stereo)
+			ss << "uniform highp vec4 uVrClip[4];" << std::endl;
 			m_part = ss.str();
 		}
 		m_part += "uniform lowp vec2 uVertexOffset; \n";
@@ -158,8 +160,14 @@ public:
 	VertexShaderEnd(const opengl::GLInfo & _glinfo)
 	{
 		if (!_glinfo.isGLESX) {
+			// 1..4: in N64 pixels (homogeneous), enabled only for 2D drawn on
+			// the VR virtual screen
 			m_part =
 				"  gl_ClipDistance[0] = gl_Position.w - gl_Position.z;	\n"
+				"  gl_ClipDistance[1] = dot(uVrClip[0], gl_Position);	\n"
+				"  gl_ClipDistance[2] = dot(uVrClip[1], gl_Position);	\n"
+				"  gl_ClipDistance[3] = dot(uVrClip[2], gl_Position);	\n"
+				"  gl_ClipDistance[4] = dot(uVrClip[3], gl_Position);	\n"
 				;
 		} else if (config.generalEmulation.enableFragmentDepthWrite != 0 && _glinfo.noPerspective) {
 			m_part =

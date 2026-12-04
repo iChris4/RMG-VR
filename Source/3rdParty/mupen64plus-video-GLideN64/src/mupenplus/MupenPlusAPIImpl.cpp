@@ -4,6 +4,8 @@
 #include "../Config.h"
 #include "../VR/VRCoreApi.h"
 #include <DisplayWindow.h>
+#include <cctype>
+#include <cstring>
 
 #ifdef OS_WINDOWS
 #define DLSYM(a, b) GetProcAddress(a, b)
@@ -56,6 +58,39 @@ ptr_DebugCallback                CoreDebugCallback        = nullptr;
 const unsigned int* rdram_size = nullptr;
 
 void (*renderCallback)(int) = nullptr;
+
+// VR per game settings: the frontend's section for the game in the core config
+static ptr_ConfigListSections s_ConfigListSections = nullptr;
+static ptr_ConfigGetParameter s_ConfigGetParameter = nullptr;
+static ptr_ConfigSetParameter s_ConfigSetParameter = nullptr;
+static ptr_CoreDoCommand s_CoreDoCommand = nullptr;
+
+static bool _sameSectionName(const char * _a, const char * _b)
+{
+	for (; *_a != 0 && *_b != 0; ++_a, ++_b) {
+		if (std::tolower(static_cast<unsigned char>(*_a)) != std::tolower(static_cast<unsigned char>(*_b)))
+			return false;
+	}
+	return *_a == *_b;
+}
+
+// Opening a section creates it: to read, only one that exists
+static m64p_handle _openGameSection(const std::string & _section, bool _create)
+{
+	if (_section.empty() || ConfigOpenSection == nullptr || s_ConfigListSections == nullptr)
+		return nullptr;
+	if (!_create) {
+		struct Search { const char * name; bool found; } search = { _section.c_str(), false };
+		s_ConfigListSections(&search, [](void * _context, const char * _name) {
+			Search * pSearch = static_cast<Search *>(_context);
+			pSearch->found = pSearch->found || _sameSectionName(pSearch->name, _name);
+		});
+		if (!search.found)
+			return nullptr;
+	}
+	m64p_handle handle = nullptr;
+	return ConfigOpenSection(_section.c_str(), &handle) == M64ERR_SUCCESS ? handle : nullptr;
+}
 
 m64p_error PluginAPI::PluginStartup(m64p_dynlib_handle _CoreLibHandle, void* Context, void (*DebugCallback)(void *, int, const char *))
 {
@@ -118,6 +153,60 @@ m64p_error PluginAPI::PluginStartup(m64p_dynlib_handle _CoreLibHandle, void* Con
 		_settings.screenDepth = ConfigGetParamFloat(section, "ScreenDepth");
 		_settings.screenConvergence = ConfigGetParamFloat(section, "ScreenConvergence");
 		_settings.flatMode = ConfigGetParamInt(section, "FlatMode");
+	};
+	vrApi.UserConfigPath = []() -> const char * {
+		return ConfigGetUserConfigPath != nullptr ? ConfigGetUserConfigPath() : nullptr;
+	};
+	vrApi.GetProcAddress = [](const char * _name) -> void * {
+		return CoreVideo_GL_GetProcAddress != nullptr ? reinterpret_cast<void *>(CoreVideo_GL_GetProcAddress(_name)) : nullptr;
+	};
+	s_ConfigListSections = (ptr_ConfigListSections) DLSYM(_CoreLibHandle, "ConfigListSections");
+	s_ConfigGetParameter = (ptr_ConfigGetParameter) DLSYM(_CoreLibHandle, "ConfigGetParameter");
+	s_ConfigSetParameter = (ptr_ConfigSetParameter) DLSYM(_CoreLibHandle, "ConfigSetParameter");
+	s_CoreDoCommand = (ptr_CoreDoCommand) DLSYM(_CoreLibHandle, "CoreDoCommand");
+	vrApi.GameSection = []() -> std::string {
+		if (s_CoreDoCommand == nullptr)
+			return std::string();
+		// The core copies at most its own size of the settings
+		union { m64p_rom_settings settings; char bytes[1024]; } buffer;
+		std::memset(&buffer, 0, sizeof(buffer));
+		if (s_CoreDoCommand(M64CMD_ROM_GET_SETTINGS, sizeof(buffer), &buffer) != M64ERR_SUCCESS)
+			return std::string();
+		buffer.settings.MD5[sizeof(buffer.settings.MD5) - 1] = 0;
+		return std::string(buffer.settings.MD5);
+	};
+	vrApi.GetGameFloat = [](const std::string & _section, const char * _key, float & _value) -> bool {
+		const m64p_handle section = _openGameSection(_section, false);
+		float value = 0.0f;
+		if (section == nullptr || s_ConfigGetParameter == nullptr ||
+			s_ConfigGetParameter(section, _key, M64TYPE_FLOAT, &value, sizeof(value)) != M64ERR_SUCCESS)
+			return false;
+		_value = value;
+		return true;
+	};
+	vrApi.GetGameString = [](const std::string & _section, const char * _key, std::string & _value) -> bool {
+		const m64p_handle section = _openGameSection(_section, false);
+		char value[256] = {};
+		if (section == nullptr || s_ConfigGetParameter == nullptr ||
+			s_ConfigGetParameter(section, _key, M64TYPE_STRING, value, sizeof(value)) != M64ERR_SUCCESS)
+			return false;
+		value[sizeof(value) - 1] = 0;
+		_value = value;
+		return true;
+	};
+	vrApi.SetGameFloat = [](const std::string & _section, const char * _key, float _value) {
+		const m64p_handle section = _openGameSection(_section, true);
+		if (section != nullptr && s_ConfigSetParameter != nullptr)
+			s_ConfigSetParameter(section, _key, M64TYPE_FLOAT, &_value);
+	};
+	vrApi.SetGameString = [](const std::string & _section, const char * _key, const char * _value) {
+		const m64p_handle section = _openGameSection(_section, true);
+		if (section != nullptr && s_ConfigSetParameter != nullptr)
+			s_ConfigSetParameter(section, _key, M64TYPE_STRING, _value);
+	};
+	vrApi.SaveGameSection = [](const std::string & _section) {
+		if (!_section.empty() && ConfigSaveSection != nullptr)
+			ConfigSaveSection(_section.c_str());
 	};
 
 	CoreGetVersion = (ptr_PluginGetVersion) DLSYM(_CoreLibHandle, "PluginGetVersion");

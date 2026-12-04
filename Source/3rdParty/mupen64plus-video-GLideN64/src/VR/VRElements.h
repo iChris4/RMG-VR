@@ -1,0 +1,194 @@
+#pragma once
+
+// Per game element rules, and the picker that edits them in the headset.
+//
+// An element is what a draw shows, known by its signature: the kind of draw,
+// the texture and combiner it uses, and whether the frame's 3D came before it.
+// A rule overrides the automatic placement of 2D (VRStereo) for the draws that
+// match it: on the virtual screen, at infinity as a background, over the whole
+// view as the game drew it, or hidden. Rules are kept per game in
+// <user config>/GLideN64-VR/<ROM name>.ini.
+//
+// The game's settings (background mode and size, world scale) are kept with
+// the frontend's settings for the game, in its section of the core config
+// (RMG's game settings, keys VR_*), where the frontend can edit them too:
+// they are read again every second.
+//
+// Keys, on the numeric keypad (Num Lock on) while the emulator window has the
+// focus. The game's settings, at any time (a notice shows the new value):
+//   7 / 9   background mode: previous / next
+//   1 / 3   background size: smaller / larger
+//   - / +   world scale (units per metre): smaller / larger
+// The picker, which works on the elements of the last frame:
+//   *       picker on / off
+//   4 / 6   previous / next element (the picked one blinks)
+//   8 / 2   its placement: next / previous
+//   5       what the rule matches: texture and combiner, texture, combiner
+//   0       back to the automatic placement
+//   .       list the 2D elements only, or the 3D ones too
+// Every change is saved at once.
+//
+// Tests: M64P_VR_RULES_DIR=<dir> keeps the rules and the game's settings in
+// <dir>/<ROM name>.ini instead, the settings in its [Game] section.
+
+#include <string>
+#include <vector>
+
+#include "Types.h"
+
+namespace vr {
+
+// What a draw is (SPVertex::vrKind for vertices).
+enum class ElementKind : u8
+{
+	None = 0,   // not moved by vr::Stereo
+	Scene,      // 3D in the game camera's view
+	Inset,      // 3D in a small viewport (OoT's A button)
+	Flat,       // orthographic triangles
+	TexRect,    // texture rectangle
+	FillRect,   // fill rectangle
+};
+
+enum class Placement : u8
+{
+	Auto = 0,     // no rule: the automatic placement
+	Scene,        // 3D in the world (automatic only)
+	Screen,       // on the virtual screen
+	Background,   // at infinity
+	WholeView,    // over the eye's whole view, as the game drew it
+	Hidden,
+};
+
+enum class Match : u8 { TextureCombiner = 0, Texture, Combiner, Count };
+
+// How a background fills the view outside the game camera's window.
+enum class BackgroundMode : u8
+{
+	Black = 0,  // nothing
+	Fill,       // the background's mean colour
+	Scale,      // the picture larger (background size)
+	Stretch,    // the picture's edges drawn out
+	Sphere,     // a dome continuing the picture's rows
+	Count
+};
+
+struct Signature
+{
+	ElementKind kind = ElementKind::None;
+	bool after3D = false;
+	u64 texture = 0;    // the texture's cache key; 0 without texture
+	u64 combiner = 0;   // the combiner mux; fill rects: the fill colour
+
+	bool operator==(const Signature & _other) const
+	{
+		return kind == _other.kind && after3D == _other.after3D && texture == _other.texture && combiner == _other.combiner;
+	}
+	bool matches(const Signature & _draw, Match _match) const;
+};
+
+class Elements
+{
+public:
+	static Elements & get();
+
+	// At ROM start: loads the game's rules.
+	void startGame(const char * _romName);
+
+	// Once per VI: the picker's keys.
+	void pollKeys();
+
+	// At the start of each game frame: the frame that ended becomes the list.
+	void endFrame();
+
+	// A draw into an immersive picture in the current walk: notes its element
+	// (left eye walk) and gives the placement its rule asks for, Auto if none.
+	// While the picker blinks the element, Hidden. _bounds: in N64 pixels of
+	// the picture (x0, y0, x1, y1), as the game drew it.
+	Placement draw(ElementKind _kind, bool _after3D, bool _leftEye, Placement _automatic, const f32 _bounds[4]);
+
+	// The game's settings. _configured: the [VR] UnitsPerMeter.
+	f32 unitsPerMeter(f32 _configured);
+	BackgroundMode backgroundMode() const { return m_backgroundMode; }
+	f32 backgroundScale() const { return m_backgroundScale; }
+
+	// The picker's text, a line each, or a notice of a setting just changed;
+	// empty when there is neither.
+	bool pickerOn() const { return m_picker; }
+	bool overlayOn() const;
+	void status(std::vector<std::string> & _lines) const;
+
+private:
+	Elements() = default;
+
+	struct Rule
+	{
+		Signature signature;
+		Match match = Match::TextureCombiner;
+		Placement placement = Placement::Auto;
+	};
+	struct Entry
+	{
+		Signature signature;
+		u32 draws = 0;
+		Placement automatic = Placement::Auto;
+		f32 bounds[4] = {};
+	};
+
+	Signature _signature(ElementKind _kind, bool _after3D) const;
+	const Rule * _rule(const Signature & _draw) const;
+	Rule * _exactRule(const Signature & _signature);
+	void _sortRules();
+	bool _listed(const Entry & _entry) const;
+	void _logList() const;
+	const Entry * _selectedEntry() const;
+	void _select(int _step);
+	void _setPlacement(int _step);
+	void _setMatch();
+	void _clearRule();
+	void _load();
+	void _save() const;
+	std::string _path() const;
+	// The game's settings (see above)
+	void _loadGame();
+	void _saveGame();
+	void _syncGame();
+	void _notice(const char * _format, ...);
+
+	std::string m_romName;
+	std::vector<Rule> m_rules;         // most specific first
+	BackgroundMode m_backgroundMode = BackgroundMode::Black;
+	f32 m_backgroundScale = 1.0f;
+	f32 m_unitsPerMeter = 0.0f;        // 0: the [VR] setting
+	f32 m_configuredUnitsPerMeter = 100.0f;
+	std::string m_gameSection;         // in the core config; empty: none
+	bool m_testFile = false;           // M64P_VR_RULES_DIR
+	bool m_gameSavePending = false;
+	u64 m_nextGameSync = 0;            // milliseconds
+	std::string m_notice;
+	u64 m_noticeUntil = 0;
+
+	// Elements of the frame being drawn, and of the last one
+	std::vector<Entry> m_frame;
+	std::vector<Entry> m_last;
+
+	bool m_picker = false;
+	bool m_all = false;                // list 3D elements too
+	bool m_haveSelection = false;
+	Signature m_selected;
+	Match m_match = Match::TextureCombiner;  // for a new rule
+
+	static constexpr size_t MaxEntries = 512;
+	u32 m_frames = 0;                  // game frames since the start
+	bool m_blinkOff = false;
+
+	// Keys: down state, and when a held key repeats
+	static constexpr u32 KeyCount = 15;
+	bool m_down[KeyCount] = {};
+	u64 m_repeatAt[KeyCount] = {};
+	// Tests: keys pressed on given frames (M64P_VR_KEYS="frame:keys,...")
+	struct ScriptedKeys { u32 frame; std::string keys; };
+	std::vector<ScriptedKeys> m_script;
+	u32 m_scriptDone = ~0u;
+};
+
+} // namespace vr

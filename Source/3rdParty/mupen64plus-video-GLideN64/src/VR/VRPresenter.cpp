@@ -12,11 +12,15 @@
 #include "FrameBuffer.h"
 #include "Log.h"
 #include "PostProcessor.h"
+#include "RSP.h"
+#include "TextDrawer.h"
 #include "Textures.h"
 #include "VI.h"
 #include "Graphics/Context.h"
 #include "Graphics/Parameters.h"
 #include "VR/StereoFrames.h"
+#include "VR/VRBackground.h"
+#include "VR/VRElements.h"
 
 using namespace graphics;
 
@@ -81,6 +85,7 @@ void Presenter::start()
 	}
 
 	m_session = true;
+	Elements::get().startGame(RSP.romname);
 	m_haveFrame = false;
 	m_needLock = true;
 	m_presentsSinceLock = 0;
@@ -111,11 +116,13 @@ void Presenter::stop()
 
 	Stereo::get().beginDisplayList(StereoMode::Off, 0.0f, 0.0f, nullptr, false);
 	StereoFrames::get().destroy();
+	Background::get().destroy();
 	_deleteFramebuffers();
 	coreApi().Shutdown();
 	m_session = false;
 	m_records.clear();
-	LOG(LOG_MINIMAL, "VR: session stopped after %u pictures (%u immersive)", m_presented, m_presentedImmersive);
+	LOG(LOG_MINIMAL, "VR: session stopped after %u pictures (%u immersive; %u game frames drawn before the last was shown)",
+		m_presented, m_presentedImmersive, Stereo::get().takeFramesAhead());
 }
 
 // The trace covers the two pictures before the requested one and that one.
@@ -166,6 +173,9 @@ void _setupEye(const m64p_vr_view & _rig, const float _offset[3], EyeView & _eye
 	_eye.position[0] = _rig.pose.px + _offset[0];
 	_eye.position[1] = _rig.pose.py + _offset[1];
 	_eye.position[2] = _rig.pose.pz + _offset[2];
+	_eye.roomPosition[0] = _rig.pose.px;
+	_eye.roomPosition[1] = _rig.pose.py;
+	_eye.roomPosition[2] = _rig.pose.pz;
 	_eye.tanLeft = std::tan(_rig.fov.left);
 	_eye.tanRight = std::tan(_rig.fov.right);
 	_eye.tanUp = std::tan(_rig.fov.up);
@@ -174,18 +184,23 @@ void _setupEye(const m64p_vr_view & _rig, const float _offset[3], EyeView & _eye
 
 void Presenter::_lockFrame()
 {
-	// Immersive while the game draws 3D: the frame that just ended decides
-	const bool hadPerspective = Stereo::get().takePerspectiveSeen();
+	// Immersive while the game draws 3D: the frame that just ended decides.
+	// Whatever the game camera's lens: a zoomed camera (Mario Tennis) stays
+	// where the game put it, far behind, rather than switching to the screen.
+	const FrameStats stats = Stereo::get().takeFrameStats();
+	Elements::get().endFrame();
+	const bool immersiveFrame = stats.perspective;
+	trace("frame: %s, game camera %.1f deg", stats.perspective ? "3D" : "no 3D", stats.cameraFovY);
 	if (m_settings.flatMode == 1) {
 		m_immersive = false;
 	} else if (m_settings.flatMode == 2) {
 		m_immersive = true;
 	} else if (m_haveFrame) {
-		if (hadPerspective) {
+		if (immersiveFrame) {
 			m_framesWithoutPerspective = 0;
 			if (!m_immersive && ++m_framesWithPerspective >= 20) {
 				m_immersive = true;
-				LOG(LOG_MINIMAL, "VR: 3D scene, immersive");
+				LOG(LOG_MINIMAL, "VR: 3D scene, game camera %.0f deg: immersive", stats.cameraFovY);
 			}
 		} else {
 			m_framesWithPerspective = 0;
@@ -203,7 +218,11 @@ void Presenter::_lockFrame()
 		m_haveFrame = true;
 		for (u32 eye = 0; eye < 2; ++eye)
 			_setupEye(frame.rig[eye], frame.camera_offset, m_setup.eyes[eye]);
-		m_setup.unitsPerMeter = frame.units_per_meter > 0.0f ? frame.units_per_meter : 100.0f;
+		m_setup.unitsPerMeter = Elements::get().unitsPerMeter(frame.units_per_meter > 0.0f ? frame.units_per_meter : 100.0f);
+		// The virtual screen of the overlays is the cinema screen
+		m_setup.screenDistance = frame.screen_distance > 0.0f ? frame.screen_distance : 2.0f;
+		m_setup.screenHeight = frame.screen_height > 0.0f ? frame.screen_height : 1.5f;
+		m_setup.screenAspect = m_aspect;
 		if ((frame.flags & M64VR_FRAME_POSITION_VALID) != 0) {
 			const f32 dx = frame.rig[1].pose.px - frame.rig[0].pose.px;
 			const f32 dy = frame.rig[1].pose.py - frame.rig[0].pose.py;
@@ -290,13 +309,16 @@ bool Presenter::noteColorImage(u32 _address, u32 _width, bool _mainPicture)
 	// cleared picture the left one did.
 	if (stereo.eye() == Eye::Right) {
 		const bool clear = m_clearSelections.count(selection) != 0;
-		if (clear)
+		if (clear) {
 			trace("  -> right eye, cleared");
+			Stereo::get().beginPicture();
+		}
 		return clear;
 	}
 	if (m_clearedThisFrame.insert(_address).second) {
 		m_clearSelections.insert(selection);
 		trace("  -> left eye, cleared");
+		Stereo::get().beginPicture();
 		return true;
 	}
 	return false;
@@ -421,10 +443,44 @@ bool Presenter::_drawEye(u32 _eye, bool _stereo, const ScreenPart * _parts, u32 
 			params.dstY1 = static_cast<s32>((params.dstY1 - _areaY) * scaleY);
 			_copyToEye(params, pTexture, m_info.width, m_info.height);
 		}
+		_drawPicker(fbo);
 	}
 
 	coreApi().ReleaseImage(static_cast<int>(_eye));
 	return fbo.isNotNull();
+}
+
+// The element picker's text, over the middle of the eye's view, below the
+// centre: fixed in the view, about 2.5 degrees per line.
+void Presenter::_drawPicker(const ObjectHandle & _fbo)
+{
+	Elements & elements = Elements::get();
+	if (!elements.overlayOn())
+		return;
+	std::vector<std::string> lines;
+	elements.status(lines);
+	f32 glyphWidth = 0.0f, glyphHeight = 0.0f;
+	g_textDrawer.getTextSize("0", glyphWidth, glyphHeight, 1.0f, 1.0f);
+	if (lines.empty() || glyphHeight <= 0.0f || m_info.width == 0 || m_info.height == 0)
+		return;
+
+	gfxContext.bindFramebuffer(bufferTarget::DRAW_FRAMEBUFFER, _fbo);
+	const f32 lineHeight = 0.034f;   // normalized device units of the eye's height
+	const f32 sy = lineHeight / glyphHeight;
+	const f32 sx = sy * static_cast<f32>(m_info.height) / static_cast<f32>(m_info.width);
+	const s32 width = static_cast<s32>(m_info.width), height = static_cast<s32>(m_info.height);
+	f32 shadow[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+	f32 color[4] = { 1.0f, 0.9f, 0.3f, 1.0f };
+	f32 y = -0.06f;
+	for (const std::string & line : lines) {
+		g_textDrawer.setTextColor(shadow);
+		g_textDrawer.drawText(line.c_str(), -0.45f + 0.003f, y - 0.004f, sx, sy, 0, 0, width, height);
+		g_textDrawer.setTextColor(color);
+		g_textDrawer.drawText(line.c_str(), -0.45f, y, sx, sy, 0, 0, width, height);
+		y -= lineHeight * 1.5f;
+	}
+	g_textDrawer.setTextColor(config.font.colorf);
+	dwnd().getDrawer().dropRenderState();
 }
 
 // ---------------------------------------------------------------- present
@@ -516,6 +572,7 @@ void Presenter::_presentImmersive(FrameBuffer * _pBuffer, const BufferRecord & _
 			params.dstX1 = static_cast<s32>(m_info.width);
 			params.dstY1 = static_cast<s32>(m_info.height);
 			_copyToEye(params, pTexture, m_info.width, m_info.height);
+			_drawPicker(fbo);
 		} else {
 			drawn = false;
 		}
