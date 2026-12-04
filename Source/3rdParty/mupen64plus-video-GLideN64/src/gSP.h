@@ -45,6 +45,9 @@ struct SPVertex
 	u8 HWLight;
 	u8 clip;
 	s16 flag;
+	u8 vrPlace;   // VR: where vr::Stereo put flat geometry (vr::place)
+	u8 vrKind;    // VR: what the vertex belongs to (vr::ElementKind), 0 if not moved
+	f32 vrClip[4];  // VR: the game's clip position, before vr::Stereo moved it
 };
 
 struct gSPInfo

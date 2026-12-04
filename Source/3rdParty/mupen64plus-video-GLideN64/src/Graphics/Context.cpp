@@ -19,6 +19,7 @@ bool Context::EglImage = false;
 bool Context::EglImageFramebuffer = false;
 bool Context::DualSourceBlending = false;
 bool Context::AsyncShaderCompilation = false;
+bool Context::ClipDistances = false;
 
 Context::Context() {}
 
@@ -46,6 +47,7 @@ void Context::init()
 	EglImageFramebuffer = m_impl->isSupported(SpecialFeatures::EglImageFramebuffer);
 	DualSourceBlending = m_impl->isSupported(SpecialFeatures::DualSourceBlending);
 	AsyncShaderCompilation = m_impl->isSupported(SpecialFeatures::AsyncShaderCompilation);
+	ClipDistances = m_impl->isSupported(SpecialFeatures::ClipDistances);
 }
 
 void Context::destroy()
@@ -342,6 +344,11 @@ ShaderProgram * Context::createFXAAShader()
 TextDrawerShaderProgram * Context::createTextDrawerShader()
 {
 	return m_impl->createTextDrawerShader();
+}
+
+VRBackgroundShaderProgram * Context::createVRBackgroundShader()
+{
+	return m_impl->createVRBackgroundShader();
 }
 
 void Context::resetShaderProgram()

@@ -23,6 +23,7 @@
 #include "RDP.h"
 #include "VI.h"
 #include "Log.h"
+#include "VR/VRElements.h"
 #include "VR/VRStereo.h"
 
 using namespace graphics;
@@ -42,6 +43,14 @@ void GraphicsDrawer::addTriangle(u32 _v0, u32 _v1, u32 _v2)
 {
 	if (triangles.num > VERTBUFF_SIZE - 16, false)
 		drawTriangles();
+
+	// VR: 2D on the virtual screen is drawn apart, clipped to its edges
+	const vr::Stereo & stereo = vr::Stereo::get();
+	const bool panel = stereo.onPanel(triangles.vertices[_v0]) || stereo.onPanel(triangles.vertices[_v1]) ||
+		stereo.onPanel(triangles.vertices[_v2]);
+	if (panel != m_vrPanelTriangles && triangles.num != 0)
+		drawTriangles();
+	m_vrPanelTriangles = panel;
 
 	m_statistics.drawnTris++;
 	const u32 firstIndex = triangles.num;
@@ -863,20 +872,33 @@ bool GraphicsDrawer::_canDraw() const
 
 void GraphicsDrawer::drawTriangles()
 {
+	bool vrPanel = m_vrPanelTriangles;
+	m_vrPanelTriangles = false;
 	if (triangles.num == 0 || !_canDraw()) {
 		triangles.num = 0;
 		triangles.maxElement = 0;
 		return;
 	}
 
+	vr::Stereo::get().updatePanelClip();
 	_prepareDrawTriangle(DrawingState::Triangle);
+	// VR: the element's rule may place the batch elsewhere, or hide it
+	SPVertex * pVertices = triangles.vertices.data();
+	if (!vr::Stereo::get().placeTriangles(pVertices, static_cast<u32>(triangles.maxElement) + 1,
+			triangles.elements.data(), triangles.num, pVertices, vrPanel)) {
+		triangles.num = 0;
+		triangles.maxElement = 0;
+		dropRenderState();
+		return;
+	}
+	const vr::PanelClip panelClip(vrPanel);
 	Context::DrawTriangleParameters triParams;
 	triParams.mode = drawmode::TRIANGLES;
 	triParams.flatColors = m_bFlatColors;
 	triParams.elementsType = datatype::UNSIGNED_BYTE;
 	triParams.verticesCount = static_cast<u32>(triangles.maxElement) + 1;
 	triParams.elementsCount = triangles.num;
-	triParams.vertices = triangles.vertices.data();
+	triParams.vertices = pVertices;
 	triParams.elements = triangles.elements.data();
 	triParams.combiner = currentCombiner();
 	g_debugger.addTriangles(triParams);
@@ -884,10 +906,10 @@ void GraphicsDrawer::drawTriangles()
 	if (config.frameBufferEmulation.enable != 0) {
 		f32 maxY;
 		if (config.generalEmulation.enableClipping != 0) {
-			maxY = renderAndDrawTriangles(triangles.vertices.data(), triangles.elements.data(), triangles.num, m_bFlatColors, m_statistics);
+			maxY = renderAndDrawTriangles(pVertices, triangles.elements.data(), triangles.num, m_bFlatColors, m_statistics);
 		} else {
 			gfxContext.drawTriangles(triParams);
-			maxY = renderTriangles(triangles.vertices.data(), triangles.elements.data(), triangles.num);
+			maxY = renderTriangles(pVertices, triangles.elements.data(), triangles.num);
 		}
 		frameBufferList().setBufferChanged(maxY);
 		if (config.frameBufferEmulation.copyDepthToRDRAM == Config::cdSoftwareRender &&
@@ -898,7 +920,7 @@ void GraphicsDrawer::drawTriangles()
 		}
 	} else {
 		if (config.generalEmulation.enableClipping != 0)
-			renderAndDrawTriangles(triangles.vertices.data(), triangles.elements.data(), triangles.num, m_bFlatColors, m_statistics);
+			renderAndDrawTriangles(pVertices, triangles.elements.data(), triangles.num, m_bFlatColors, m_statistics);
 		else
 			gfxContext.drawTriangles(triParams);
 	}
@@ -964,15 +986,26 @@ void GraphicsDrawer::drawScreenSpaceTriangle(u32 _numVtx, graphics::DrawModePara
 
 void GraphicsDrawer::drawDMATriangles(u32 _numVtx)
 {
+	bool vrPanel = m_vrPanelDMA;
+	m_vrPanelDMA = false;
 	if (_numVtx == 0 || !_canDraw())
 		return;
+	vr::Stereo::get().updatePanelClip();
 	_prepareDrawTriangle(DrawingState::Triangle);
+	// VR: the element's rule may place the batch elsewhere, or hide it
+	SPVertex * pVertices = m_dmaVertices.data();
+	if (!vr::Stereo::get().placeTriangles(pVertices, _numVtx, nullptr, _numVtx, pVertices, vrPanel)) {
+		m_dmaVerticesNum = 0;
+		dropRenderState();
+		return;
+	}
+	const vr::PanelClip panelClip(vrPanel);
 
 	Context::DrawTriangleParameters triParams;
 	triParams.mode = drawmode::TRIANGLES;
 	triParams.flatColors = m_bFlatColors;
 	triParams.verticesCount = _numVtx;
-	triParams.vertices = m_dmaVertices.data();
+	triParams.vertices = pVertices;
 	triParams.combiner = currentCombiner();
 	g_debugger.addTriangles(triParams);
 	m_dmaVerticesNum = 0;
@@ -981,11 +1014,11 @@ void GraphicsDrawer::drawDMATriangles(u32 _numVtx)
 	if (config.frameBufferEmulation.enable != 0) {
 		f32 maxY;
 		if (config.generalEmulation.enableClipping != 0) {
-			maxY = renderAndDrawTriangles(m_dmaVertices.data(), nullptr, _numVtx, m_bFlatColors, m_statistics);
+			maxY = renderAndDrawTriangles(pVertices, nullptr, _numVtx, m_bFlatColors, m_statistics);
 		}
 		else {
 			gfxContext.drawTriangles(triParams);
-			maxY = renderTriangles(m_dmaVertices.data(), nullptr, _numVtx);
+			maxY = renderTriangles(pVertices, nullptr, _numVtx);
 		}
 		frameBufferList().setBufferChanged(maxY);
 		if (config.frameBufferEmulation.copyDepthToRDRAM == Config::cdSoftwareRender &&
@@ -996,7 +1029,7 @@ void GraphicsDrawer::drawDMATriangles(u32 _numVtx)
 		}
 	} else {
 		if (config.generalEmulation.enableClipping != 0)
-			renderAndDrawTriangles(m_dmaVertices.data(), nullptr, _numVtx, m_bFlatColors, m_statistics);
+			renderAndDrawTriangles(pVertices, nullptr, _numVtx, m_bFlatColors, m_statistics);
 		else
 			gfxContext.drawTriangles(triParams);
 	}
@@ -1137,6 +1170,7 @@ void GraphicsDrawer::drawRect(int _ulx, int _uly, int _lrx, int _lry)
 
 	gSP.changed &= ~CHANGED_GEOMETRYMODE; // Don't update cull mode
 	gSP.changed &= ~CHANGED_VIEWPORT; // Don't update viewport
+	vr::Stereo::get().updatePanelClip();
 	if (gSP.changed || gDP.changed)
 		_updateStates(DrawingState::Rect);
 
@@ -1183,6 +1217,15 @@ void GraphicsDrawer::drawRect(int _ulx, int _uly, int _lrx, int _lry)
 			m_rect[i].x += offsetx;
 		}
 	}
+
+	// VR: backgrounds at infinity, overlays on the virtual screen
+	const vr::Stereo::RectPlacement vrPlacement =
+		vr::Stereo::get().placeRect(m_rect, 4, gDP.otherMode.cycleType == G_CYC_FILL ? &gDP.rectColor.r : nullptr, false);
+	if (vrPlacement == vr::Stereo::RectPlacement::Hidden) {
+		gSP.changed |= CHANGED_GEOMETRYMODE | CHANGED_VIEWPORT;
+		return;
+	}
+	const vr::PanelClip panelClip(vrPlacement == vr::Stereo::RectPlacement::Panel);
 
 	Context::DrawRectParameters rectParams;
 	rectParams.mode = drawmode::TRIANGLE_STRIP;
@@ -1342,6 +1385,7 @@ static bool(*texturedRectSpecial)(const GraphicsDrawer::TexturedRectParams & _pa
 
 void GraphicsDrawer::drawTexturedRect(const TexturedRectParams & _params)
 {
+	vr::Stereo::get().updatePanelClip();
 	gSP.changed &= ~CHANGED_GEOMETRYMODE; // Don't update cull mode
 	m_drawingState = DrawingState::TexRect;
 	m_statistics.texRects++;
@@ -1534,8 +1578,18 @@ void GraphicsDrawer::drawTexturedRect(const TexturedRectParams & _params)
 	m_rect[3].bc0 = 1.0f;
 	m_rect[3].bc1 = 1.0f;
 
+	// VR: backgrounds at infinity, overlays on the virtual screen. A moved
+	// rect is no longer axis aligned: drawn directly.
+	const vr::Stereo::RectPlacement vrPlacement = _params.texrectCmd
+		? vr::Stereo::get().placeRect(m_rect, 4, nullptr, true) : vr::Stereo::RectPlacement::Unchanged;
+	const bool vrPlaced = vrPlacement == vr::Stereo::RectPlacement::Infinity ||
+		vrPlacement == vr::Stereo::RectPlacement::Panel;
+	if (vrPlacement == vr::Stereo::RectPlacement::Hidden) {
+		gSP.changed |= CHANGED_GEOMETRYMODE | CHANGED_VIEWPORT;
+		return;
+	}
 
-	if (bUseTexrectDrawer) {
+	if (bUseTexrectDrawer && !vrPlaced) {
 		if (m_bBGMode) {
 			m_texrectDrawer.addBackgroundRect();
 			return;
@@ -1544,6 +1598,7 @@ void GraphicsDrawer::drawTexturedRect(const TexturedRectParams & _params)
 			return;
 	}
 
+	const vr::PanelClip panelClip(vrPlacement == vr::Stereo::RectPlacement::Panel);
 	_updateViewport(_params.pBuffer);
 	Context::DrawRectParameters rectParams;
 	rectParams.mode = drawmode::TRIANGLE_STRIP;
@@ -1634,7 +1689,7 @@ void GraphicsDrawer::drawOSD()
 		config.onScreenDisplay.renderingResolution |
 		config.onScreenDisplay.statistics
 		) == 0 &&
-		m_osdMessages.empty())
+		m_osdMessages.empty() && !vr::Elements::get().overlayOn())
 		return;
 
 	gfxContext.bindFramebuffer(bufferTarget::DRAW_FRAMEBUFFER, ObjectHandle::defaultFramebuffer);
@@ -1712,6 +1767,15 @@ void GraphicsDrawer::drawOSD()
 	for (const std::string & m : m_osdMessages) {
 		_drawOSD(m.c_str(), x, y);
 	}
+
+	// VR: the element picker, also on the desktop mirror
+	std::vector<std::string> pickerLines;
+	vr::Elements::get().status(pickerLines);
+	// Counters at the bottom stack upwards: the last line first
+	if ((config.posTop & config.onScreenDisplay.pos) == 0)
+		std::reverse(pickerLines.begin(), pickerLines.end());
+	for (const std::string & line : pickerLines)
+		_drawOSD(line.c_str(), x, y);
 }
 
 void GraphicsDrawer::showMessage(std::string _message, Milliseconds _interval)

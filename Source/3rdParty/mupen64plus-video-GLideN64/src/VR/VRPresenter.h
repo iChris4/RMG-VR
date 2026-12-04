@@ -90,6 +90,7 @@ private:
 	bool _drawEye(u32 _eye, bool _stereo, const ScreenPart * _parts, u32 _count,
 		s32 _areaX, s32 _areaY, s32 _areaWidth, s32 _areaHeight);
 	bool _acquireEye(u32 _eye, graphics::ObjectHandle & _fbo);
+	void _drawPicker(const graphics::ObjectHandle & _fbo);
 	graphics::ObjectHandle _eyeFramebuffer(u32 _eye, u32 _texture);
 	void _deleteFramebuffers();
 

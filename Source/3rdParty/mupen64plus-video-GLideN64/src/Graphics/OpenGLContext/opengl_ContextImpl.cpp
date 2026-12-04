@@ -497,6 +497,11 @@ graphics::TextDrawerShaderProgram * ContextImpl::createTextDrawerShader()
 	return m_specialShadersFactory->createTextDrawerShader();
 }
 
+graphics::VRBackgroundShaderProgram * ContextImpl::createVRBackgroundShader()
+{
+	return m_specialShadersFactory->createVRBackgroundShader();
+}
+
 void ContextImpl::resetShaderProgram()
 {
 	m_cachedFunctions->getCachedUseProgram()->useProgram(graphics::ObjectHandle::null);
@@ -555,6 +560,9 @@ bool ContextImpl::isSupported(graphics::SpecialFeatures _feature) const
 		return m_glInfo.dual_source_blending;
 	case graphics::SpecialFeatures::AsyncShaderCompilation:
 		return m_glInfo.parallelShaderCompile;
+	case graphics::SpecialFeatures::ClipDistances:
+		// Combiner shaders write gl_ClipDistance only on desktop GL
+		return !m_glInfo.isGLESX;
 	}
 	return false;
 }

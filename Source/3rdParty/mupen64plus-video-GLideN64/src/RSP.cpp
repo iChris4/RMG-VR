@@ -274,20 +274,26 @@ void RSP_ProcessDList()
 			presenter.trace(" walk %s%s, starting in %08x", passes == 1 ? "mono" : (pass == 0 ? "left" : "right"),
 				resuming ? " (resumed)" : "", pCurrent != nullptr ? pCurrent->m_startAddress : 0);
 		}
-		vr::StereoFrames::get().setCapturing(passes == 2 && pass == 0);
+		vr::StereoFrames & stereoFrames = vr::StereoFrames::get();
+		stereoFrames.setCapturing(passes == 2 && pass == 0);
+		// The left eye walk goes on from the left eye's picture
+		stereoFrames.enterLeftEye(frameBufferList().getCurrent());
 		_runDisplayList();
-		vr::StereoFrames::get().setCapturing(false);
+		// A background still in the picture goes into the eye's view now
+		stereo.finishBackground();
 		if (passes == 2 && pass == 0) {
 			if (RSP.infloop) {
 				// The list waits for the CPU: finish it as a single walk
 				presenter.trace(" the list waits for the CPU: no right eye walk");
+				stereoFrames.abandonLeftEyeWalk();
+				stereoFrames.setCapturing(false);
 				break;
 			}
-			// The right eye draws into the same buffer: put the left one aside first
-			FrameBuffer * pCurrent = frameBufferList().getCurrent();
-			presenter.trace("  left eye copy of %08x (end of walk)", pCurrent != nullptr ? pCurrent->m_startAddress : 0);
-			vr::StereoFrames::get().captureLeftEye(pCurrent);
+			// The right eye draws into the same buffers: keep the left eye's
+			// pictures and put the right eye's back
+			stereoFrames.endLeftEyeWalk();
 		}
+		stereoFrames.setCapturing(false);
 	}
 	stereo.setEye(vr::Eye::Mono);
 

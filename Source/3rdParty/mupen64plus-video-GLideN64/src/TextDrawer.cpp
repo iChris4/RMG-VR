@@ -276,12 +276,19 @@ void TextDrawer::destroy()
  */
 void TextDrawer::drawText(const char *_pText, float _x, float _y) const
 {
+	DisplayWindow & wnd = DisplayWindow::get();
+	const s32 X = (wnd.getScreenWidth() - wnd.getWidth()) / 2;
+	const s32 Y = (wnd.getScreenHeight() - wnd.getHeight()) / 2 + wnd.getHeightOffset();
+	const s32 W = static_cast<s32>(wnd.getWidth());
+	const s32 H = static_cast<s32>(wnd.getHeight());
+	drawText(_pText, _x, _y, 2.0f / wnd.getWidth(), 2.0f / wnd.getHeight(), X, Y, W, H);
+}
+
+void TextDrawer::drawText(const char *_pText, float _x, float _y, float sx, float sy,
+	s32 X, s32 Y, s32 W, s32 H) const
+{
 	if (!m_atlas)
 		return;
-
-	DisplayWindow & wnd = DisplayWindow::get();
-	const float sx = 2.0f / wnd.getWidth();
-	const float sy = 2.0f / wnd.getHeight();
 
 	const u8 *p;
 
@@ -353,11 +360,6 @@ void TextDrawer::drawText(const char *_pText, float _x, float _y) const
 	gfxContext.setBlending(blend::SRC_ALPHA, blend::ONE_MINUS_SRC_ALPHA);
 	m_program->activate();
 
-	const s32 X = (wnd.getScreenWidth() - wnd.getWidth()) / 2;
-	const s32 Y = (wnd.getScreenHeight() - wnd.getHeight()) / 2 + wnd.getHeightOffset();
-	const s32 W = static_cast<s32>(wnd.getWidth());
-	const s32 H = static_cast<s32>(wnd.getHeight());
-
 	gfxContext.setViewport(X, Y, W, H);
 	gfxContext.setScissor(X, Y, W, H);
 
@@ -385,13 +387,16 @@ void TextDrawer::drawText(const char *_pText, float _x, float _y) const
 
 void TextDrawer::getTextSize(const char *_pText, float & _w, float & _h) const
 {
+	DisplayWindow & wnd = DisplayWindow::get();
+	getTextSize(_pText, _w, _h, 2.0f / wnd.getWidth(), 2.0f / wnd.getHeight());
+}
+
+void TextDrawer::getTextSize(const char *_pText, float & _w, float & _h, float sx, float sy) const
+{
 	_w = _h = 0;
 	if (!m_atlas)
 		return;
 
-	DisplayWindow & wnd = DisplayWindow::get();
-	const float sx = 2.0f / wnd.getWidth();
-	const float sy = 2.0f / wnd.getHeight();
 	float bw = 0, bh = 0;
 
 	for (const u8 *p = (const u8 *)_pText; *p; ++p) {

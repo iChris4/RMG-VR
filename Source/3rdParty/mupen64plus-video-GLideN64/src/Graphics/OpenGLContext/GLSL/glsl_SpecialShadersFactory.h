@@ -3,6 +3,8 @@
 
 namespace graphics {
 	class ShaderProgram;
+	class TextDrawerShaderProgram;
+	class VRBackgroundShaderProgram;
 }
 
 namespace opengl {
@@ -41,6 +43,8 @@ namespace glsl {
 		graphics::ShaderProgram * createFXAAShader() const;
 
 		graphics::TextDrawerShaderProgram * createTextDrawerShader() const;
+
+		graphics::VRBackgroundShaderProgram * createVRBackgroundShader() const;
 
 	private:
 		const opengl::GLInfo & m_glinfo;

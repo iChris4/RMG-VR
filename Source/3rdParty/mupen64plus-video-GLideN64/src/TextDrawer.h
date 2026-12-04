@@ -2,6 +2,7 @@
 #define TEXTDRAWER_H
 
 #include <memory>
+#include "Types.h"
 #include "Graphics/ShaderProgram.h"
 #include "Graphics/FramebufferTextureFormats.h"
 
@@ -15,8 +16,11 @@ public:
 	void destroy();
 
 	void drawText(const char *_pText, float x, float y) const;
+	// In a given viewport; (sx, sy) scale font pixels to normalized device units.
+	void drawText(const char *_pText, float x, float y, float sx, float sy, s32 X, s32 Y, s32 W, s32 H) const;
 
 	void getTextSize(const char *_pText, float & _w, float & _h) const;
+	void getTextSize(const char *_pText, float & _w, float & _h, float sx, float sy) const;
 
 	void setTextColor(float * _color);
 

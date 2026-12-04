@@ -805,9 +805,34 @@ void CombinerProgramUniformFactoryCommon::_addRasterInfo(GLuint _program, Unifor
 	_uniforms.emplace_back(new UScreenSpaceTriangleInfo(_program));
 }
 
+// VR: the planes that clip 2D placed on the virtual screen to its edges
+class UVrPanelClip : public UniformGroup
+{
+public:
+	UVrPanelClip(GLuint _program) {
+		m_loc = glGetUniformLocation(_program, "uVrClip");
+	}
+
+	void update(bool _force) override
+	{
+		if (m_loc < 0)
+			return;
+		const f32 * planes = vr::Stereo::get().panelClipPlanes();
+		if (_force || memcmp(m_val, planes, sizeof(m_val)) != 0) {
+			memcpy(m_val, planes, sizeof(m_val));
+			glUniform4fv(m_loc, 4, m_val);
+		}
+	}
+
+private:
+	GLint m_loc = -1;
+	f32 m_val[16] = {};
+};
+
 void CombinerProgramUniformFactoryCommon::_addViewportInfo(GLuint _program, UniformGroups &_uniforms) const
 {
 	_uniforms.emplace_back(new UViewportInfo(_program));
+	_uniforms.emplace_back(new UVrPanelClip(_program));
 }
 
 void CombinerProgramUniformFactoryCommon::_addDepthTex(GLuint _program, UniformGroups &_uniforms) const

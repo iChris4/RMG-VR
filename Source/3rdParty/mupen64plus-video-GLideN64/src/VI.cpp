@@ -18,6 +18,8 @@
 #include "TextureFilterHandler.h"
 #include "GLideNHQ/TxFilterExport.h"
 #include <Graphics/Context.h>
+#include "VR/VRElements.h"
+#include "VR/VRPresenter.h"
 
 using namespace std;
 
@@ -106,6 +108,10 @@ void VI_UpdateSize()
 static void checkHotkeys()
 {
 	osal_keys_update_state();
+
+	// VR: the element picker's keys
+	if (vr::Presenter::get().isPresenting())
+		vr::Elements::get().pollKeys();
 
 	if (osal_is_key_pressed(KEY_G, 0x0001)) {
 		SwitchDump(config.debug.dumpMode);

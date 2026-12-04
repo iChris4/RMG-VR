@@ -3,12 +3,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 #include "3DMath.h"
+#include "FrameBuffer.h"
 #include "gDP.h"
 #include "gSP.h"
+#include "Graphics/Context.h"
+#include "Graphics/Parameters.h"
+#include "Graphics/ShaderProgram.h"
+#include "GraphicsDrawer.h"
+#include "RSP.h"
 #include "Log.h"
 #include "VI.h"
+#include "VR/VRBackground.h"
+#include "VR/VRElements.h"
+#include "VR/VRPresenter.h"
 
 namespace vr {
 
@@ -88,8 +98,8 @@ void Stereo::beginDisplayList(StereoMode _mode, f32 _separation, f32 _convergenc
 void Stereo::setEye(Eye _eye)
 {
 	m_eye = _eye;
-	m_perspectiveSeen = false;
 	m_eyeTransformValid = false;
+	m_backgroundPending = false;
 	// The shader viewport and the scissor depend on the kind of walk
 	gSP.changed |= CHANGED_VIEWPORT;
 	gDP.changed |= CHANGED_SCISSOR;
@@ -138,6 +148,10 @@ bool _analyse(const f32 _m[4][4], f32 & _sx, f32 & _sy, f32 & _ox, f32 & _oy, f3
 	return true;
 }
 
+// Matrices are s15.16 fixed point: rows 0..2 whose w column is shorter than
+// this are read with an error above about 0.1%.
+static constexpr f32 PreciseScale = 0.02f;
+
 void Stereo::_updateMatrix()
 {
 	if (m_matrixValid && std::memcmp(m_matrix, gSP.matrix.combined, sizeof(m_matrix)) == 0)
@@ -147,7 +161,9 @@ void Stereo::_updateMatrix()
 	m_eyeTransformValid = false;
 	m_orthographic = _isOrthographic(gSP.matrix.combined);
 	m_projection = GameProjection();
-	if (m_mode != StereoMode::Immersive || m_orthographic)
+	m_read = GameProjection();
+	// Read in screen mode too: the game camera decides when to go immersive
+	if (m_mode == StereoMode::Off || m_orthographic)
 		return;
 
 	// Measure on the projection matrix when the combined one is modelview x
@@ -164,16 +180,158 @@ void Stereo::_updateMatrix()
 		if (same)
 			source = gSP.matrix.projection;
 	}
+	m_finishedMatrix = source == gSP.matrix.combined;
 
-	GameProjection & p = m_projection;
-	p.valid = _analyse(source, p.sx, p.sy, p.ox, p.oy, p.k, p.A);
-	if (p.valid) {
-		m_lastProjection = p;
-	} else {
+	GameProjection & read = m_read;
+	read.valid = _analyse(source, read.sx, read.sy, read.ox, read.oy, read.k, read.A);
+	if (read.valid) {
+		read.B = (source[3][2] + read.A * source[3][3]) / read.k;
+		read.precise = read.k >= PreciseScale && std::isfinite(read.B) && read.B != 0.0f;
+	}
+	m_projection = read;
+	if (m_finishedMatrix)
+		_finishedProjection(source, m_projection);
+	// Trace: the matrix as read and as used
+	if (Presenter::get().tracing() && m_eye == Eye::Left)
+		Presenter::get().trace("   matrix%s: read %s%s sx %.3f sy %.3f A %.4f k %.4f B %.1f -> %s sx %.3f sy %.3f k %.4f",
+			m_finishedMatrix ? " finished" : "", read.valid ? "ok" : "FAILED", read.precise ? " precise" : "",
+			read.sx, read.sy, read.A, read.k, read.B, m_projection.valid ? "ok" : "none", m_projection.sx,
+			m_projection.sy, m_projection.k);
+
+	if (m_projection.valid) {
+		m_lastProjection = m_projection;
+	} else if (m_mode == StereoMode::Immersive) {
 		static u32 failures = 0;
 		if (failures++ < 5)
 			LOG(LOG_WARNING, "VR: a perspective matrix could not be read back; drawn from the game camera");
 	}
+}
+
+// Same lens (sx, sy relative, ox, oy absolute, within _lens) and depth range
+// (A, relative within _depth).
+bool Stereo::_sameCamera(const GameProjection & _a, const GameProjection & _b, f32 _lens, f32 _depth)
+{
+	return std::fabs(_a.sx - _b.sx) <= _lens * _b.sx && std::fabs(_a.sy - _b.sy) <= _lens * _b.sy &&
+		std::fabs(_a.ox - _b.ox) <= _lens && std::fabs(_a.oy - _b.oy) <= _lens &&
+		std::fabs(_a.A - _b.A) <= _depth * std::fabs(_b.A) + 1e-6f;
+}
+
+// A finished matrix, model x view x projection worked out by the game (DKR,
+// Rayman 2), holds the object's own size and shape in its rows 0..2 as well.
+// - Read alone, its camera is off by the object's squash and stretch, and by
+//   the fixed point precision when those rows are tiny (Rayman 2 scales them by
+//   about 1/1000). The scene's camera is used when the read is imprecise or
+//   close to it.
+// - k, which scales the eye's offset into clip units, holds the object's size:
+//   each part of a kart would move by its own amount as the head moves. Row 3,
+//   where the model's origin lands, is precise and has the clip scale only:
+//   z = -A w + k B there, B the camera's depth offset, the one most of the
+//   scene is drawn with (unscaled: the track, the level).
+void Stereo::_finishedProjection(const f32 _m[4][4], GameProjection & _p) const
+{
+	const GameProjection & ref = m_reference;
+	f32 B = 0.0f;
+	if (ref.valid && (!_p.valid || !_p.precise || _sameCamera(_p, ref, 0.2f, 0.01f))) {
+		const f32 k = _p.valid ? _p.k : ref.k;
+		_p = ref;
+		_p.k = k;
+		B = ref.B;
+	} else if (_p.valid) {
+		for (u32 i = 0; i < m_depthReferenceCount; ++i) {
+			if (std::fabs(_p.A - m_depthReferences[i].A) <= 1e-3f * std::fabs(m_depthReferences[i].A) + 1e-6f) {
+				B = m_depthReferences[i].B;
+				break;
+			}
+		}
+	}
+	if (!_p.valid || B == 0.0f)
+		return;
+	const f32 k = (_m[3][2] + _p.A * _m[3][3]) / B;
+	if (std::isfinite(k) && k > 0.0f)
+		_p.k = k;
+}
+
+// Cameras of the frame by vertex count, as read from precise matrices.
+void Stereo::_countCamera(u32 _count)
+{
+	const GameProjection & read = m_read;
+	if (!read.valid || !read.precise)
+		return;
+	_countDepth(_count);
+	for (u32 i = 0; i < m_cameraCount; ++i) {
+		if (_sameCamera(read, m_cameras[i].projection, 0.005f, 1e-3f)) {
+			m_cameras[i].vertices += _count;
+			return;
+		}
+	}
+	if (m_cameraCount < MaxCameras)
+		m_cameras[m_cameraCount++] = { read, _count };
+}
+
+void Stereo::_countDepth(u32 _count)
+{
+	const f32 A = m_read.A, B = m_read.B;
+	for (u32 i = 0; i < m_depthCountSize; ++i) {
+		DepthCount & entry = m_depthCounts[i];
+		if (std::fabs(entry.A - A) <= 1e-3f * std::fabs(A) + 1e-6f && std::fabs(entry.B - B) <= 0.01f * std::fabs(B)) {
+			entry.vertices += _count;
+			return;
+		}
+	}
+	if (m_depthCountSize < MaxDepthCounts)
+		m_depthCounts[m_depthCountSize++] = { A, B, _count };
+}
+
+// After a frame with 3D: each camera's depth offset, the B most vertices were
+// drawn with, and the scene's camera, the one most was drawn with.
+void Stereo::_takeReferences()
+{
+	m_depthReferenceCount = 0;
+	for (u32 i = 0; i < m_depthCountSize; ++i) {
+		const DepthCount & entry = m_depthCounts[i];
+		bool best = true;
+		for (u32 j = 0; j < m_depthCountSize && best; ++j) {
+			const DepthCount & other = m_depthCounts[j];
+			if (j != i && std::fabs(other.A - entry.A) <= 1e-3f * std::fabs(entry.A) + 1e-6f &&
+				(other.vertices > entry.vertices || (other.vertices == entry.vertices && j < i)))
+				best = false;
+		}
+		if (best && m_depthReferenceCount < MaxDepthReferences)
+			m_depthReferences[m_depthReferenceCount++] = { entry.A, entry.B };
+	}
+
+	u32 most = 0;
+	for (u32 i = 0; i < m_cameraCount; ++i) {
+		if (m_cameras[i].vertices > most) {
+			most = m_cameras[i].vertices;
+			m_reference = m_cameras[i].projection;
+		}
+	}
+	m_reference.B = 0.0f;
+	for (u32 i = 0; i < m_depthReferenceCount; ++i) {
+		if (std::fabs(m_reference.A - m_depthReferences[i].A) <= 1e-3f * std::fabs(m_reference.A) + 1e-6f) {
+			m_reference.B = m_depthReferences[i].B;
+			break;
+		}
+	}
+}
+
+FrameStats Stereo::takeFrameStats()
+{
+	FrameStats stats;
+	stats.perspective = m_perspectiveSinceTake;
+	if (m_cameraCount > 0) {
+		_takeReferences();
+		stats.cameraFovY = 2.0f * std::atan(1.0f / m_reference.sy) * 57.29578f;
+	}
+	m_perspectiveSinceTake = false;
+	m_cameraCount = 0;
+	m_depthCountSize = 0;
+	for (bool & seen : m_perspectiveSeen)
+		seen = false;
+	for (bool & warped : m_backgroundWarped)
+		warped = false;
+	return stats;
 }
 
 // The eye transform for the current matrix: q = d * R + tau, with d the scaled
@@ -209,40 +367,399 @@ void Stereo::_updateEyeTransform()
 
 // --------------------------------------------------------------- vertices
 
-bool Stereo::isImmersiveTarget() const
+// The color image is a picture that is shown: screen sized, not the depth image.
+static
+bool _isMainPicture()
 {
-	return isImmersiveWalk() &&
-		gDP.colorImage.address != gDP.depthImageAddress &&
+	return gDP.colorImage.address != gDP.depthImageAddress &&
 		gDP.colorImage.width >= VI.width * 98 / 100;
 }
 
-void Stereo::processVertices(SPVertex * _vertices, u32 _count, bool _linearOnly)
+bool Stereo::isImmersiveTarget() const
+{
+	return isImmersiveWalk() && _isMainPicture();
+}
+
+f32 Stereo::_pictureHeight() const
+{
+	return VI.height > 0 ? static_cast<f32>(VI.height) : static_cast<f32>(gDP.colorImage.width) * 0.75f;
+}
+
+// A viewport much smaller than the picture both ways: 3D drawn as an element
+// of the 2D layer (OoT's A button), not a view of the scene. Split screens,
+// halves and quarters, stay views.
+bool Stereo::_isInsetViewport() const
+{
+	const f32 width = 2.0f * std::fabs(gSP.viewport.vscale[0]);
+	const f32 height = 2.0f * std::fabs(gSP.viewport.vscale[1]);
+	return width < 0.45f * static_cast<f32>(gDP.colorImage.width) && height < 0.45f * _pictureHeight();
+}
+
+void Stereo::processVertices(SPVertex * _vertices, u32 _count, const SPVertex * _billboardAnchor)
 {
 	if (m_eye == Eye::Mono) {
-		if (m_tracking && !_isOrthographic(gSP.matrix.combined))
+		if (m_tracking && !_isOrthographic(gSP.matrix.combined) && !_isInsetViewport())
 			m_perspectiveSinceTake = true;
 		m_countUntouched += _count;
 		return;
 	}
 	// Pictures drawn for use as textures keep the game camera
-	if (m_mode == StereoMode::Immersive && !isImmersiveTarget()) {
+	const bool mainPicture = _isMainPicture();
+	if (m_mode == StereoMode::Immersive && !mainPicture) {
 		m_countUntouched += _count;
 		return;
 	}
 
 	_updateMatrix();
-	if (!m_orthographic) {
-		m_perspectiveSeen = true;
-		m_perspectiveSinceTake = true;
+	// 3D in a small viewport (OoT's A button) belongs to the 2D layer
+	const bool inset = !m_orthographic && _isInsetViewport();
+	if (!m_orthographic && !inset) {
+		if (mainPicture) {
+			// The background is complete
+			if (m_backgroundPending && m_mode == StereoMode::Immersive && !_perspectiveSeen())
+				_warpBackground();
+			m_perspectiveSeen[static_cast<u32>(m_eye)] = true;
+			m_perspectiveSinceTake = true;
+			if (m_eye == Eye::Left)
+				_countCamera(_count);
+		}
 		m_countPerspective += _count;
 	} else {
 		m_countFlat += _count;
 	}
 
-	if (m_mode == StereoMode::Immersive)
-		_immersiveVertices(_vertices, _count, m_orthographic, _linearOnly);
+	// What the vertices belong to, for the element rules applied when drawn
+	if (m_mode == StereoMode::Immersive) {
+		const u8 kind = static_cast<u8>(m_orthographic ? ElementKind::Flat : (inset ? ElementKind::Inset : ElementKind::Scene));
+		for (u32 i = 0; i < _count; ++i)
+			_vertices[i].vrKind = kind;
+	}
+
+	if (m_mode == StereoMode::Immersive && inset) {
+		if (Presenter::get().tracing() && m_eye == Eye::Left)
+			Presenter::get().trace("   3D in a %.0fx%.0f viewport %u: on the screen", 2.0f * std::fabs(gSP.viewport.vscale[0]),
+				2.0f * std::fabs(gSP.viewport.vscale[1]), _count);
+		_flatVertices(_vertices, _count, place::Panel, false);
+	} else if (m_mode == StereoMode::Immersive)
+		_immersiveVertices(_vertices, _count, m_orthographic, _billboardAnchor);
 	else
-		_screenVertices(_vertices, _count, m_orthographic, _linearOnly);
+		_screenVertices(_vertices, _count, m_orthographic, _billboardAnchor != nullptr);
+}
+
+Stereo::RectPlacement Stereo::placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured)
+{
+	Presenter & presenter = Presenter::get();
+	if (!presenter.tracing() || m_eye != Eye::Left || _count < 4)
+		return _placeRect(_vertices, _count, _fillColor, _textured);
+
+	const f32 ulx = _vertices[0].x, uly = _vertices[0].y, lrx = _vertices[3].x, lry = _vertices[3].y;
+	const RectPlacement placement = _placeRect(_vertices, _count, _fillColor, _textured);
+	presenter.trace("   %s rect %.0f,%.0f - %.0f,%.0f in %08x%s%s: %s", _textured ? "tex" : "fill",
+		ulx, uly, lrx, lry, gDP.colorImage.address, isImmersiveTarget() ? "" : " (not shown)",
+		_perspectiveSeen() ? ", after 3D" : "",
+		placement == RectPlacement::Hidden ? "hidden" :
+		(placement == RectPlacement::Unchanged ? "whole view" :
+		(placement == RectPlacement::Panel ? "on the screen" : "at infinity")));
+	return placement;
+}
+
+Stereo::RectPlacement Stereo::_placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured)
+{
+	if (!isImmersiveTarget() || _count == 0)
+		return RectPlacement::Unchanged;
+	// A depth clear drawn as a rect (the game's color image is the depth
+	// buffer it has not declared yet, as in Super Mario 64): not 2D
+	if (!_textured && gDP.otherMode.cycleType == G_CYC_FILL && gDP.fillColor.color == DepthClearColor)
+		return RectPlacement::Unchanged;
+
+	const f32 pictureWidth = static_cast<f32>(gDP.colorImage.width);
+	const f32 pictureHeight = _pictureHeight();
+	f32 minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+	for (u32 i = 0; i < _count; ++i) {
+		minX = std::min(minX, _vertices[i].x); maxX = std::max(maxX, _vertices[i].x);
+		minY = std::min(minY, _vertices[i].y); maxY = std::max(maxY, _vertices[i].y);
+	}
+	const bool fullWidth = maxX - minX >= pictureWidth * 0.9f;
+	const bool overlay = _perspectiveSeen();
+
+	RectPlacement automatic = overlay ? RectPlacement::Panel : RectPlacement::Infinity;
+	if (fullWidth && maxY - minY >= pictureHeight * 0.9f) {
+		// Clears, fades and full screen effects: over the whole view
+		automatic = RectPlacement::Unchanged;
+	} else if (_fillColor != nullptr && fullWidth) {
+		const bool black = _fillColor[0] < 0.02f && _fillColor[1] < 0.02f && _fillColor[2] < 0.02f;
+		const bool edge = minY <= 2.0f || maxY >= pictureHeight - 2.0f;
+		// Letterbox bars are hidden; other full width strips are a clear done in strips
+		automatic = overlay && black && edge && maxY - minY < pictureHeight * 0.25f
+			? RectPlacement::Hidden : RectPlacement::Unchanged;
+	}
+
+	// The element's rule comes first
+	const f32 bounds[4] = { minX, minY, maxX, maxY };
+	const Placement automaticPlacement = automatic == RectPlacement::Panel ? Placement::Screen
+		: (automatic == RectPlacement::Infinity ? Placement::Background
+		: (automatic == RectPlacement::Hidden ? Placement::Hidden : Placement::WholeView));
+	RectPlacement placement = automatic;
+	switch (Elements::get().draw(_textured ? ElementKind::TexRect : ElementKind::FillRect, overlay, m_eye == Eye::Left,
+		automaticPlacement, bounds)) {
+	case Placement::Screen: placement = RectPlacement::Panel; break;
+	case Placement::Background: placement = RectPlacement::Infinity; break;
+	case Placement::WholeView: placement = RectPlacement::Unchanged; break;
+	case Placement::Hidden: placement = RectPlacement::Hidden; break;
+	default: break;
+	}
+	if (placement != RectPlacement::Panel && placement != RectPlacement::Infinity)
+		return placement;
+	if (placement == RectPlacement::Infinity && _pictureBackground()) {
+		// In the picture first, where the game drew it. Black strips at its
+		// edges (Paper Mario's border) are not part of the background: the
+		// eye sees past them.
+		const bool black = _fillColor != nullptr && _fillColor[0] < 0.02f && _fillColor[1] < 0.02f && _fillColor[2] < 0.02f;
+		const bool border = black &&
+			((maxX - minX < pictureWidth * 0.25f && (minX <= 2.0f || maxX >= pictureWidth - 2.0f)) ||
+			(maxY - minY < pictureHeight * 0.25f && (minY <= 2.0f || maxY >= pictureHeight - 2.0f)));
+		if (!border)
+			_addBackground(bounds);
+		return RectPlacement::Unchanged;
+	}
+
+	const f32 * vscale = gSP.viewport.vscale;
+	const f32 * vtrans = gSP.viewport.vtrans;
+	const bool onPanel = placement == RectPlacement::Panel;
+	if (!onPanel && (std::fabs(vscale[0]) < 1e-3f || std::fabs(vscale[1]) < 1e-3f || !m_lastProjection.valid))
+		return RectPlacement::Unchanged;
+
+	// Eye clip space to the picture's pixels, homogeneous (the rect shader
+	// takes pixels): Y down
+	const f32 halfWidth = pictureWidth * 0.5f;
+	const f32 halfHeight = pictureHeight * 0.5f;
+	for (u32 i = 0; i < _count; ++i) {
+		RectVertex & vtx = _vertices[i];
+		f32 x, y, w;
+		if (onPanel)
+			_screenToEye(vtx.x, vtx.y, x, y, w);
+		else
+			_infinityToEye((vtx.x - vtrans[0]) / vscale[0], (vtrans[1] - vtx.y) / vscale[1], x, y, w);
+		const f32 z = vtx.w != 0.0f ? vtx.z / vtx.w : vtx.z;
+		vtx.x = halfWidth * (w + x);
+		vtx.y = halfHeight * (w - y);
+		vtx.z = z * w;
+		vtx.w = w;
+	}
+	return placement;
+}
+
+// ----------------------------------------------------------- element rules
+
+static std::vector<SPVertex> s_placed;   // triangles placed again (placeTriangles)
+
+bool Stereo::placeTriangles(SPVertex * _vertices, u32 _vertexCount, const u16 * _elements, u32 _elementCount,
+	SPVertex *& _out, bool & _panel)
+{
+	_out = _vertices;
+	if (!isImmersiveTarget() || _elementCount == 0 || _vertexCount == 0)
+		return true;
+	auto index = [_elements](u32 _i) -> u32 { return _elements != nullptr ? _elements[_i] : _i; };
+	const SPVertex & first = _vertices[index(0)];
+	const ElementKind kind = static_cast<ElementKind>(first.vrKind);
+	if (kind == ElementKind::None)
+		return true;
+
+	// Where the game drew it, in N64 pixels of the picture
+	const f32 * vscale = gSP.viewport.vscale;
+	const f32 * vtrans = gSP.viewport.vtrans;
+	f32 bounds[4] = { 1e9f, 1e9f, -1e9f, -1e9f };
+	for (u32 i = 0; i < _elementCount; ++i) {
+		const SPVertex & vtx = _vertices[index(i)];
+		const f32 w = vtx.vrClip[3];
+		if (!(w > 0.0f))
+			continue;
+		const f32 px = vtx.vrClip[0] / w * vscale[0] + vtrans[0];
+		const f32 py = -vtx.vrClip[1] / w * vscale[1] + vtrans[1];
+		bounds[0] = std::min(bounds[0], px); bounds[2] = std::max(bounds[2], px);
+		bounds[1] = std::min(bounds[1], py); bounds[3] = std::max(bounds[3], py);
+	}
+
+	Placement automatic = Placement::WholeView;
+	switch (first.vrPlace) {
+	case place::Panel: automatic = Placement::Screen; break;
+	case place::Infinity: automatic = Placement::Background; break;
+	case place::WholeView: automatic = Placement::WholeView; break;
+	default: automatic = kind == ElementKind::Scene ? Placement::Scene : Placement::WholeView; break;
+	}
+	const Placement rule = Elements::get().draw(kind, _perspectiveSeen(), m_eye == Eye::Left, automatic, bounds);
+	if ((rule == Placement::Background || (rule == Placement::Auto && automatic == Placement::Background)) &&
+		_pictureBackground())
+		_addBackground(bounds);
+	if (rule == Placement::Auto || rule == automatic)
+		return true;
+	if (rule == Placement::Hidden)
+		return false;
+
+	// Placed again from the game's positions: all three placements are
+	// linear maps of the game's clip position (see _flatMap)
+	u8 target = rule == Placement::Screen ? place::Panel : (rule == Placement::Background ? place::Infinity : place::WholeView);
+	f32 m[3][3];
+	if (target == place::Infinity && !_flatMap(target, m))
+		target = place::WholeView;   // no scene seen yet: where the game drew it
+	if (target == place::Panel)
+		_flatMap(target, m);
+	if (target == place::WholeView)
+		_wholeViewMap(m);
+	s_placed.assign(_vertices, _vertices + _vertexCount);
+	for (u32 i = 0; i < _elementCount; ++i) {
+		SPVertex & vtx = s_placed[index(i)];
+		if (vtx.vrKind == 0 || vtx.vrPlace == target || vtx.modify != 0)
+			continue;
+		const f32 x = vtx.vrClip[0], y = vtx.vrClip[1], z = vtx.vrClip[2], w = vtx.vrClip[3];
+		const f32 x2 = x * m[0][0] + y * m[1][0] + w * m[2][0];
+		const f32 y2 = x * m[0][1] + y * m[1][1] + w * m[2][1];
+		const f32 w2 = x * m[0][2] + y * m[1][2] + w * m[2][2];
+		vtx.z = w != 0.0f ? z / w * w2 : z * m[2][2];
+		vtx.x = x2;
+		vtx.y = m_flipY * y2;
+		vtx.w = w2;
+		vtx.vrPlace = target;
+		vtx.clip = 0;
+		if (vtx.x > vtx.w) vtx.clip |= CLIP_POSX;
+		if (vtx.x < -vtx.w) vtx.clip |= CLIP_NEGX;
+		if (vtx.y > vtx.w) vtx.clip |= CLIP_POSY;
+		if (vtx.y < -vtx.w) vtx.clip |= CLIP_NEGY;
+		if (vtx.w < 0.01f) vtx.clip |= CLIP_W;
+	}
+	_out = s_placed.data();
+	_panel = target == place::Panel;
+	return true;
+}
+
+// The game's viewport, from its clip space to the full picture's (Y up, then
+// flipped like the other placements):
+//   x' = x 2 vs0 / W + w (2 vt0 / W - 1),  y' = y 2 vs1 / H + w (1 - 2 vt1 / H),  w' = w
+void Stereo::_wholeViewMap(f32 _map[3][3]) const
+{
+	const f32 width = static_cast<f32>(gDP.colorImage.width);
+	const f32 height = _pictureHeight();
+	const f32 * vscale = gSP.viewport.vscale;
+	const f32 * vtrans = gSP.viewport.vtrans;
+	_map[0][0] = 2.0f * vscale[0] / width;    _map[0][1] = 0.0f;                        _map[0][2] = 0.0f;
+	_map[1][0] = 0.0f;                         _map[1][1] = 2.0f * vscale[1] / height;   _map[1][2] = 0.0f;
+	_map[2][0] = 2.0f * vtrans[0] / width - 1.0f; _map[2][1] = 1.0f - 2.0f * vtrans[1] / height; _map[2][2] = 1.0f;
+}
+
+// --------------------------------------------------------- panel clipping
+
+bool Stereo::onPanel(const SPVertex & _vertex) const
+{
+	return _vertex.vrPlace == place::Panel && isImmersiveTarget();
+}
+
+void Stereo::updatePanelClip()
+{
+	if (!isImmersiveTarget())
+		return;
+	f32 planes[4][4];
+	_panelClip(planes);
+	if (std::memcmp(planes, m_clipPlanes, sizeof(planes)) != 0) {
+		std::memcpy(m_clipPlanes, planes, sizeof(planes));
+		// Any change runs the draw's state update, which updates the uniforms
+		gDP.changed |= CHANGED_SCISSOR;
+	}
+}
+
+// The planes through the eye that hold the edges of the game's scissor on the
+// virtual screen. A plane n.q = 0 in the eye's view space is written for the
+// position the combiner shaders end with, in N64 pixels of the picture:
+//   p.x = W/2 (w + x),  p.y = H/2 (w - y)
+// with (x, y, w) the eye's clip position, x = ax q.x + bx q.z, y = ay q.y +
+// by q.z, w = -q.z (see _updateEyeTransform). So
+//   q.x = p.x / (ax W/2) + w (bx - 1) / ax,  q.y = -p.y / (ay H/2) + w (1 + by) / ay
+void Stereo::_panelClip(f32 _planes[4][4]) const
+{
+	const EyeView & eye = m_immersive.eyes[m_eye == Eye::Left ? 0 : 1];
+	const f32 pictureWidth = static_cast<f32>(gDP.colorImage.width);
+	const f32 pictureHeight = _pictureHeight();
+	const f32 height = m_immersive.screenHeight;
+	const f32 width = height * m_immersive.screenAspect;
+
+	// The scissor within the picture, a quarter pixel wider so 2D that ends
+	// exactly at an edge keeps its last pixels
+	f32 x0 = std::max(0.0f, gDP.scissor.ulx), x1 = std::min(pictureWidth, gDP.scissor.lrx);
+	f32 y0 = std::max(0.0f, gDP.scissor.uly), y1 = std::min(pictureHeight, gDP.scissor.lry);
+	if (!(x1 - x0 >= 1.0f) || !(y1 - y0 >= 1.0f)) {
+		x0 = 0.0f; x1 = pictureWidth;
+		y0 = 0.0f; y1 = pictureHeight;
+	}
+	const f32 margin = 0.25f;
+	x0 -= margin; x1 += margin;
+	y0 -= margin; y1 += margin;
+
+	// A pixel of the picture on the screen, in the eye's view space
+	auto toEye = [&](f32 _px, f32 _py, f32 _q[3]) {
+		const f32 v[3] = {
+			(_px / pictureWidth - 0.5f) * width - eye.roomPosition[0],
+			(0.5f - _py / pictureHeight) * height - eye.roomPosition[1],
+			-m_immersive.screenDistance - eye.roomPosition[2]
+		};
+		for (int j = 0; j < 3; ++j)
+			_q[j] = v[0] * eye.rotation[0][j] + v[1] * eye.rotation[1][j] + v[2] * eye.rotation[2][j];
+	};
+	f32 topLeft[3], topRight[3], bottomLeft[3], bottomRight[3], centre[3];
+	toEye(x0, y0, topLeft);
+	toEye(x1, y0, topRight);
+	toEye(x0, y1, bottomLeft);
+	toEye(x1, y1, bottomRight);
+	toEye((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, centre);
+
+	const f32 tanWidth = eye.tanRight - eye.tanLeft;
+	const f32 tanHeight = eye.tanUp - eye.tanDown;
+	const f32 ax = 2.0f / tanWidth, bx = (eye.tanRight + eye.tanLeft) / tanWidth;
+	const f32 ay = 2.0f / tanHeight, by = (eye.tanUp + eye.tanDown) / tanHeight;
+	const f32 halfWidth = pictureWidth * 0.5f, halfHeight = pictureHeight * 0.5f;
+
+	const f32 * edges[4][2] = {
+		{ topLeft, bottomLeft }, { topRight, bottomRight }, { topLeft, topRight }, { bottomLeft, bottomRight }
+	};
+	for (int i = 0; i < 4; ++i) {
+		const f32 * a = edges[i][0];
+		const f32 * b = edges[i][1];
+		f32 n[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+		f32 length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+		if (n[0] * centre[0] + n[1] * centre[1] + n[2] * centre[2] < 0.0f)
+			length = -length;
+		if (!(std::fabs(length) > 1e-12f)) {
+			// Degenerate (the eye in the screen's plane): no clipping
+			_planes[i][0] = _planes[i][1] = _planes[i][2] = 0.0f;
+			_planes[i][3] = 1.0f;
+			continue;
+		}
+		for (f32 & c : n)
+			c /= length;
+		_planes[i][0] = n[0] / (ax * halfWidth);
+		_planes[i][1] = -n[1] / (ay * halfHeight);
+		_planes[i][2] = 0.0f;
+		_planes[i][3] = n[0] * (bx - 1.0f) / ax + n[1] * (1.0f + by) / ay - n[2];
+	}
+}
+
+PanelClip::PanelClip(bool _panel)
+	: m_enabled(_panel && Stereo::get().isImmersiveTarget() && graphics::Context::ClipDistances)
+{
+	if (!m_enabled)
+		return;
+	gfxContext.enable(graphics::enable::CLIP_DISTANCE1, true);
+	gfxContext.enable(graphics::enable::CLIP_DISTANCE2, true);
+	gfxContext.enable(graphics::enable::CLIP_DISTANCE3, true);
+	gfxContext.enable(graphics::enable::CLIP_DISTANCE4, true);
+}
+
+PanelClip::~PanelClip()
+{
+	if (!m_enabled)
+		return;
+	gfxContext.enable(graphics::enable::CLIP_DISTANCE1, false);
+	gfxContext.enable(graphics::enable::CLIP_DISTANCE2, false);
+	gfxContext.enable(graphics::enable::CLIP_DISTANCE3, false);
+	gfxContext.enable(graphics::enable::CLIP_DISTANCE4, false);
 }
 
 void Stereo::_screenVertices(SPVertex * _vertices, u32 _count, bool _orthographic, bool _linearOnly)
@@ -252,7 +769,7 @@ void Stereo::_screenVertices(SPVertex * _vertices, u32 _count, bool _orthographi
 	if (_orthographic) {
 		// No depth to follow: a background keeps the parallax at infinity, an
 		// overlay stays on the screen plane like texture rectangles.
-		if (m_perspectiveSeen)
+		if (_perspectiveSeen())
 			return;
 		for (u32 i = 0; i < _count; ++i)
 			_vertices[i].x += separation * _vertices[i].w;
@@ -279,38 +796,110 @@ void Stereo::_screenVertices(SPVertex * _vertices, u32 _count, bool _orthographi
 	}
 }
 
-void Stereo::_immersiveVertices(SPVertex * _vertices, u32 _count, bool _orthographic, bool _linearOnly)
+// A point at infinity in the direction of game NDC (_ndcX, _ndcY), as the
+// camera of the last scene saw it, in the eye's clip space (Y up).
+bool Stereo::_infinityToEye(f32 _ndcX, f32 _ndcY, f32 & _x, f32 & _y, f32 & _w)
 {
-	if (_orthographic) {
-		// A background drawn before the scene (a sky) covers the game camera's
-		// view: it is placed at infinity in the directions that view covered
-		// (the camera of the last scene), so it turns with the world. Overlays
-		// stay where the game drew them.
-		const GameProjection & p = m_lastProjection;
-		if (m_perspectiveSeen || !p.valid)
-			return;
-		if (!m_eyeTransformValid)
-			_updateEyeTransform();
-		const EyeTransform & t = m_eyeTransform;
-		for (u32 i = 0; i < _count; ++i) {
-			SPVertex & vtx = _vertices[i];
-			const f32 w = vtx.w != 0.0f ? vtx.w : 1.0f;
-			const f32 d[3] = { (vtx.x / w + p.ox) / p.sx, m_flipY * (vtx.y / w + p.oy) / p.sy, -1.0f };
-			f32 q[3];
-			for (int j = 0; j < 3; ++j)
-				q[j] = d[0] * t.r[0][j] + d[1] * t.r[1][j] + d[2] * t.r[2][j];
-			const f32 w2 = -q[2];
-			vtx.x = t.ax * q[0] + t.bx * q[2];
-			vtx.y = m_flipY * (t.ay * q[1] + t.by * q[2]);
-			vtx.z = (vtx.z / w) * w2;
-			vtx.w = w2;
+	const GameProjection & p = m_lastProjection;
+	if (!p.valid)
+		return false;
+	if (!m_eyeTransformValid)
+		_updateEyeTransform();
+	const EyeTransform & t = m_eyeTransform;
+	// The background modes but Black make the picture larger (as the warp does)
+	const Elements & elements = Elements::get();
+	const f32 scale = elements.backgroundMode() != BackgroundMode::Black ? elements.backgroundScale() : 1.0f;
+	const f32 d[3] = { scale * (_ndcX + p.ox) / p.sx, scale * m_flipY * (_ndcY + p.oy) / p.sy, -1.0f };
+	f32 q[3];
+	for (int j = 0; j < 3; ++j)
+		q[j] = d[0] * t.r[0][j] + d[1] * t.r[1][j] + d[2] * t.r[2][j];
+	_w = -q[2];
+	_x = t.ax * q[0] + t.bx * q[2];
+	_y = t.ay * q[1] + t.by * q[2];
+	return true;
+}
+
+// A pixel of the game's picture on the virtual screen, in the eye's clip
+// space (Y up). The screen is in the room: the eye's position there counts,
+// in metres, and the camera offset does not.
+void Stereo::_screenToEye(f32 _px, f32 _py, f32 & _x, f32 & _y, f32 & _w)
+{
+	if (!m_eyeTransformValid)
+		_updateEyeTransform();
+	const EyeTransform & t = m_eyeTransform;
+	const EyeView & eye = m_immersive.eyes[m_eye == Eye::Left ? 0 : 1];
+	const f32 height = m_immersive.screenHeight;
+	const f32 width = height * m_immersive.screenAspect;
+	const f32 v[3] = {
+		(_px / static_cast<f32>(gDP.colorImage.width) - 0.5f) * width - eye.roomPosition[0],
+		(0.5f - _py / _pictureHeight()) * height - eye.roomPosition[1],
+		-m_immersive.screenDistance - eye.roomPosition[2]
+	};
+	f32 q[3];
+	for (int j = 0; j < 3; ++j)
+		q[j] = v[0] * t.r[0][j] + v[1] * t.r[1][j] + v[2] * t.r[2][j];
+	_w = -q[2];
+	_x = t.ax * q[0] + t.bx * q[2];
+	_y = t.ay * q[1] + t.by * q[2];
+}
+
+void Stereo::_immersiveVertices(SPVertex * _vertices, u32 _count, bool _orthographic, const SPVertex * _billboardAnchor)
+{
+	const bool linearOnly = _billboardAnchor != nullptr;
+	if (!_orthographic) {
+		if (m_projection.valid)
+			_sceneVertices(_vertices, _count, m_projection, linearOnly);
+		return;
+	}
+
+	// Billboard offsets: mapped the way their anchor was, so that anchor plus
+	// offset lands where the game put it. An anchor in the scene (3D sprites)
+	// has offsets in the scene's clip space.
+	const bool anchorInBatch = linearOnly && _billboardAnchor >= _vertices && _billboardAnchor < _vertices + _count;
+	if (linearOnly && !anchorInBatch) {
+		const u8 anchorPlace = _billboardAnchor->vrPlace;
+		if (anchorPlace == place::Panel || anchorPlace == place::Infinity) {
+			_flatVertices(_vertices, _count, anchorPlace, true);
+		} else if (anchorPlace == place::WholeView) {
+			for (u32 i = 0; i < _count; ++i)
+				_vertices[i].vrPlace = place::WholeView;
+		} else if (m_lastProjection.valid) {
+			_sceneVertices(_vertices, _count, m_lastProjection, true);
 		}
 		return;
 	}
 
-	const GameProjection & p = m_projection;
-	if (!p.valid)
+	// Positions in the game's picture, in its own viewport
+	const f32 * vscale = gSP.viewport.vscale;
+	const f32 * vtrans = gSP.viewport.vtrans;
+	f32 minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+	for (u32 i = 0; i < _count; ++i) {
+		const f32 w = _vertices[i].w != 0.0f ? _vertices[i].w : 1.0f;
+		const f32 px = _vertices[i].x / w * vscale[0] + vtrans[0];
+		const f32 py = -_vertices[i].y / w * vscale[1] + vtrans[1];
+		minX = std::min(minX, px); maxX = std::max(maxX, px);
+		minY = std::min(minY, py); maxY = std::max(maxY, py);
+	}
+	const bool whole = maxX - minX >= gDP.colorImage.width * 0.9f && maxY - minY >= _pictureHeight() * 0.9f;
+	const bool overlay = _perspectiveSeen();
+	if (Presenter::get().tracing() && m_eye == Eye::Left) {
+		Presenter::get().trace("   flat %u: %.1f,%.1f - %.1f,%.1f px%s", _count, minX, minY, maxX, maxY,
+			whole ? ", whole view" : (overlay ? ", on the screen" : ", at infinity"));
+	}
+	// Whole picture (a fade): over the whole view
+	if (whole) {
+		for (u32 i = 0; i < _count; ++i)
+			_vertices[i].vrPlace = place::WholeView;
 		return;
+	}
+	_flatVertices(_vertices, _count, overlay ? place::Panel : place::Infinity, false);
+}
+
+// 3D: the game camera's view, seen from the eye (see _updateEyeTransform).
+// _linearOnly: billboard offsets, without the translation.
+void Stereo::_sceneVertices(SPVertex * _vertices, u32 _count, const GameProjection & _projection, bool _linearOnly)
+{
+	const GameProjection & p = _projection;
 	if (!m_eyeTransformValid)
 		_updateEyeTransform();
 	const EyeTransform & t = m_eyeTransform;
@@ -327,6 +916,181 @@ void Stereo::_immersiveVertices(SPVertex * _vertices, u32 _count, bool _orthogra
 		vtx.z = vtx.z + p.A * (vtx.w - w2);
 		vtx.w = w2;
 	}
+}
+
+// Flat geometry on the virtual screen or at infinity. Both are linear maps of
+// the game's clip position (see _flatMap), so billboard offsets (_offsets)
+// map like their anchor and the sum lands right. Depth keeps the game's z/w;
+// offsets, added to an anchor, scale with the depth of the picture's centre.
+void Stereo::_flatVertices(SPVertex * _vertices, u32 _count, u8 _place, bool _offsets)
+{
+	f32 m[3][3];
+	if (!_flatMap(_place, m))
+		return;   // a background before any scene was seen: where the game drew it
+	const f32 zScale = m[2][2];
+	for (u32 i = 0; i < _count; ++i) {
+		SPVertex & vtx = _vertices[i];
+		const f32 x = vtx.x, y = vtx.y, w = vtx.w;
+		const f32 x2 = x * m[0][0] + y * m[1][0] + w * m[2][0];
+		const f32 y2 = x * m[0][1] + y * m[1][1] + w * m[2][1];
+		const f32 w2 = x * m[0][2] + y * m[1][2] + w * m[2][2];
+		vtx.z = (_offsets || w == 0.0f) ? vtx.z * zScale : vtx.z / w * w2;
+		vtx.x = x2;
+		vtx.y = m_flipY * y2;
+		vtx.w = w2;
+		vtx.vrPlace = _place;
+	}
+}
+
+// Game NDC to the eye's clip position (x, y, w; Y up): on the virtual screen,
+// at the pixel the game's viewport puts it; at infinity, in the direction the
+// game camera saw there. Both are affine in NDC, so in the game's clip
+// position (x, y, w) the map is linear:
+//   eye = x m[0] + y m[1] + w m[2],  m[2] = f(0, 0), m[0] = f(1, 0) - f(0, 0), m[1] = f(0, 1) - f(0, 0)
+bool Stereo::_flatMap(u8 _place, f32 _map[3][3])
+{
+	if (_place == place::Infinity && _pictureBackground()) {
+		// In the picture first, where the game drew it (see finishBackground)
+		if (!m_eyeTransformValid)
+			_updateEyeTransform();
+		_wholeViewMap(_map);
+		return true;
+	}
+	const f32 * vscale = gSP.viewport.vscale;
+	const f32 * vtrans = gSP.viewport.vtrans;
+	const f32 ndc[3][2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f } };
+	f32 f[3][3];
+	for (int i = 0; i < 3; ++i) {
+		if (_place == place::Panel)
+			_screenToEye(ndc[i][0] * vscale[0] + vtrans[0], -ndc[i][1] * vscale[1] + vtrans[1], f[i][0], f[i][1], f[i][2]);
+		else if (!_infinityToEye(ndc[i][0], ndc[i][1], f[i][0], f[i][1], f[i][2]))
+			return false;
+	}
+	for (int j = 0; j < 3; ++j) {
+		_map[2][j] = f[0][j];
+		_map[0][j] = f[1][j] - f[0][j];
+		_map[1][j] = f[2][j] - f[0][j];
+	}
+	return true;
+}
+
+// ------------------------------------------------------------- backgrounds
+
+bool Stereo::_pictureBackground() const
+{
+	if (!isImmersiveTarget() || _perspectiveSeen() || m_backgroundWarped[static_cast<u32>(m_eye)])
+		return false;
+	const BackgroundMode mode = Elements::get().backgroundMode();
+	return mode == BackgroundMode::Fill || mode == BackgroundMode::Stretch || mode == BackgroundMode::Sphere;
+}
+
+// A background drawn into the picture, _bounds in its N64 pixels
+void Stereo::_addBackground(const f32 _bounds[4])
+{
+	const f32 width = static_cast<f32>(gDP.colorImage.width);
+	const f32 height = _pictureHeight();
+	const f32 x0 = std::max(std::max(_bounds[0], gDP.scissor.ulx), 0.0f);
+	const f32 y0 = std::max(std::max(_bounds[1], gDP.scissor.uly), 0.0f);
+	const f32 x1 = std::min(std::min(_bounds[2], gDP.scissor.lrx), width);
+	const f32 y1 = std::min(std::min(_bounds[3], gDP.scissor.lry), height);
+	if (!(x1 - x0 >= 1.0f) || !(y1 - y0 >= 1.0f))
+		return;
+	f32 * b = m_backgroundBounds;
+	if (m_backgroundPending && m_backgroundAddress == gDP.colorImage.address) {
+		b[0] = std::min(b[0], x0); b[1] = std::min(b[1], y0);
+		b[2] = std::max(b[2], x1); b[3] = std::max(b[3], y1);
+		return;
+	}
+	m_backgroundPending = true;
+	m_backgroundAddress = gDP.colorImage.address;
+	b[0] = x0; b[1] = y0; b[2] = x1; b[3] = y1;
+	m_backgroundPicture[0] = width;
+	m_backgroundPicture[1] = height;
+	// The game's viewport, which places its camera's view in the picture
+	f32 * v = m_backgroundViewport;
+	v[0] = gSP.viewport.vscale[0]; v[1] = gSP.viewport.vscale[1];
+	v[2] = gSP.viewport.vtrans[0]; v[3] = gSP.viewport.vtrans[1];
+	if (std::fabs(v[0]) < 1e-3f || std::fabs(v[1]) < 1e-3f) {
+		v[0] = width * 0.5f; v[1] = height * 0.5f;
+		v[2] = width * 0.5f; v[3] = height * 0.5f;
+	}
+}
+
+void Stereo::beginPicture()
+{
+	const u32 eye = static_cast<u32>(m_eye);
+	if (m_perspectiveSeen[eye] || m_backgroundWarped[eye]) {
+		Presenter::get().trace("   new game frame before the last was shown");
+		if (m_eye == Eye::Left)
+			++m_framesAhead;
+	}
+	m_perspectiveSeen[eye] = false;
+	m_backgroundWarped[eye] = false;
+}
+
+void Stereo::finishBackground()
+{
+	if (m_backgroundPending)
+		_warpBackground();
+}
+
+// The background, drawn in the picture as the game drew it, seen at infinity
+// from the eye. An eye pixel p (N64 pixels, Y down) looks along
+//   d_eye = (tL + p.x (tR - tL) / W, tU - p.y (tU - tD) / H, -1)
+// d = R d_eye in the game camera's frame; the camera saw the direction of
+// tangents t = d.xy / -d.z at the picture pixel (see _infinityToEye, with s
+// the background's scale)
+//   x = t.x sx vs0 / s + vt0 - ox vs0,  y = -t.y sy |vs1| / s + vt1 + oy vs1
+void Stereo::_warpBackground()
+{
+	m_backgroundPending = false;
+	m_backgroundWarped[static_cast<u32>(m_eye)] = true;
+	FrameBuffer * pBuffer = frameBufferList().getCurrent();
+	const GameProjection & p = m_lastProjection;
+	if (pBuffer == nullptr || pBuffer->m_startAddress != m_backgroundAddress || !p.valid || m_eye == Eye::Mono)
+		return;   // left where the game drew it
+
+	const EyeView & eye = m_immersive.eyes[m_eye == Eye::Left ? 0 : 1];
+	const f32 width = m_backgroundPicture[0];
+	const f32 height = m_backgroundPicture[1];
+	graphics::VRBackgroundParameters params;
+	const f32 toEye[3][3] = {
+		{ (eye.tanRight - eye.tanLeft) / width, 0.0f, eye.tanLeft },
+		{ 0.0f, -(eye.tanUp - eye.tanDown) / height, eye.tanUp },
+		{ 0.0f, 0.0f, -1.0f }
+	};
+	for (int i = 0; i < 3; ++i)
+		for (int j = 0; j < 3; ++j)
+			params.eye[i][j] = eye.rotation[i][0] * toEye[0][j] + eye.rotation[i][1] * toEye[1][j] +
+				eye.rotation[i][2] * toEye[2][j];
+
+	const Elements & elements = Elements::get();
+	const f32 scale = elements.backgroundScale();
+	const f32 * v = m_backgroundViewport;
+	params.project[0] = p.sx * v[0] / scale;
+	params.project[1] = v[2] - p.ox * v[0];
+	params.project[2] = -p.sy * std::fabs(v[1]) / scale;
+	params.project[3] = v[3] + p.oy * v[1];
+
+	// The window, a pixel inside so its edges are not blended with what lies around
+	const f32 * b = m_backgroundBounds;
+	const f32 inset = std::min(1.0f, 0.25f * std::min(b[2] - b[0], b[3] - b[1]));
+	params.window[0] = b[0] + inset; params.window[1] = b[1] + inset;
+	params.window[2] = b[2] - inset; params.window[3] = b[3] - inset;
+	const f32 tx0 = (params.window[0] - params.project[1]) / params.project[0];
+	const f32 tx1 = (params.window[2] - params.project[1]) / params.project[0];
+	const f32 ty0 = (params.window[1] - params.project[3]) / params.project[2];
+	const f32 ty1 = (params.window[3] - params.project[3]) / params.project[2];
+	params.tangents[0] = std::min(tx0, tx1); params.tangents[1] = std::max(tx0, tx1);
+	params.tangents[2] = std::min(ty0, ty1); params.tangents[3] = std::max(ty0, ty1);
+
+	const BackgroundMode mode = elements.backgroundMode();
+	params.mode = mode == BackgroundMode::Fill ? 1 : (mode == BackgroundMode::Stretch ? 2 : 3);
+	params.lod = 0.0f;
+	const bool warped = Background::get().warp(pBuffer, params);
+	if (Presenter::get().tracing() && m_eye == Eye::Left)
+		Presenter::get().trace("   background %.0f,%.0f - %.0f,%.0f in %08x: %s", b[0], b[1], b[2], b[3],
+			m_backgroundAddress, warped ? "warped" : "left as drawn");
 }
 
 } // namespace vr
