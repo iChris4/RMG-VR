@@ -48,6 +48,8 @@ public:
 	// The kept copy for this N64 frame buffer, or null if there is none.
 	FrameBuffer * leftEye(const FrameBuffer * _pBuffer) const;
 
+	bool hasCopies() const { return !m_leftEyes.empty() || !m_rightEyes.empty(); }
+
 	// Frees the copies; needs the graphics context.
 	void destroy();
 
@@ -57,9 +59,10 @@ private:
 
 	using Copies = std::map<u32, std::unique_ptr<FrameBuffer>>;
 	static std::unique_ptr<FrameBuffer> _createBuffer(const FrameBuffer * _pMainBuffer);
-	// Copies the buffer's picture into its copy in _copies (made or remade to fit).
+	// Copies the buffer's picture into its copy in _copies (made or remade to
+	// fit). Copies are single-sample: a multisampled buffer is resolved.
 	static bool _save(FrameBuffer * _pBuffer, Copies & _copies);
-	// Puts a copy back into the buffer.
+	// Puts a copy back into the buffer (into each sample of a multisampled one).
 	static bool _restore(const FrameBuffer * _pCopy, FrameBuffer * _pBuffer);
 
 	// A frame may touch several color images (a scene and an overlay), so copies

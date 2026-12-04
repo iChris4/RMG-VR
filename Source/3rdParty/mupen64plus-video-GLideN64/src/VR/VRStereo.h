@@ -97,6 +97,10 @@ public:
 	// then spans the whole picture: the shader viewport and the scissor cover
 	// it all, whatever the game set.
 	bool isImmersiveTarget() const;
+	// ... and the depth image the game reads back is drawn in software
+	// (SoftwareRender), from the game's own camera: what that camera sees is
+	// drawn too, even out of the eye's view.
+	bool drawsGameDepth() const;
 
 	// After the transform of _count vertices, before billboarding and clipping.
 	// _billboardAnchor: in billboard mode, the vertex (already moved) added to

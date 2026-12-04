@@ -23,6 +23,10 @@ StereoFrames & StereoFrames::get()
 std::unique_ptr<FrameBuffer> StereoFrames::_createBuffer(const FrameBuffer * _pMainBuffer)
 {
 	std::unique_ptr<FrameBuffer> leftEye(new FrameBuffer());
+	// FrameBuffer() makes a multisampled texture when MSAA is on, and its
+	// target cannot change once made (glCreateTextures): the copy has its own
+	textureCache().removeFrameBufferTexture(leftEye->m_pTexture);
+	leftEye->m_pTexture = textureCache().addFrameBufferTexture(textureTarget::TEXTURE_2D);
 	leftEye->m_startAddress = _pMainBuffer->m_startAddress;
 	leftEye->m_endAddress = _pMainBuffer->m_endAddress;
 	leftEye->m_size = _pMainBuffer->m_size;
@@ -72,12 +76,6 @@ std::unique_ptr<FrameBuffer> StereoFrames::_createBuffer(const FrameBuffer * _pM
 	return leftEye;
 }
 
-static
-bool _multisampled(const FrameBuffer * _pBuffer)
-{
-	return _pBuffer->m_pTexture->frameBufferTexture == CachedTexture::fbMultiSample;
-}
-
 // The buffer has a depth buffer attached, as a texture a blit can reach
 static
 bool _hasDepth(const FrameBuffer * _pBuffer)
@@ -97,15 +95,9 @@ bool StereoFrames::_save(FrameBuffer * _pBuffer, Copies & _copies)
 	copy->m_height = _pBuffer->m_height;
 	copy->m_scale = _pBuffer->m_scale;
 
-	// A multisampled buffer has to be resolved before it can be read
-	ObjectHandle readBuffer = _pBuffer->m_FBO;
-	if (_multisampled(_pBuffer)) {
-		_pBuffer->resolveMultisampledTexture(true);
-		readBuffer = _pBuffer->m_resolveFBO;
-	}
-
+	// A blit from a multisampled buffer resolves it (desktop GL), its depth too
 	Context::BlitFramebuffersParams params;
-	params.readBuffer = readBuffer;
+	params.readBuffer = _pBuffer->m_FBO;
 	params.drawBuffer = copy->m_FBO;
 	params.srcX0 = 0;
 	params.srcY0 = 0;
@@ -121,7 +113,7 @@ bool StereoFrames::_save(FrameBuffer * _pBuffer, Copies & _copies)
 		return false;
 
 	// The depth too: each eye's walk tests against its own
-	if (_hasDepth(_pBuffer) && !_multisampled(_pBuffer)) {
+	if (_hasDepth(_pBuffer)) {
 		if (copy->m_pDepthTexture == nullptr) {
 			copy->m_pDepthTexture = textureCache().addFrameBufferTexture(textureTarget::TEXTURE_2D);
 			DepthBuffer::_initDepthBufferTexture(_pBuffer, copy->m_pDepthTexture, false);
@@ -142,8 +134,7 @@ bool StereoFrames::_save(FrameBuffer * _pBuffer, Copies & _copies)
 bool StereoFrames::_restore(const FrameBuffer * _pCopy, FrameBuffer * _pBuffer)
 {
 	const CachedTexture * pTexture = _pBuffer->m_pTexture;
-	if (_multisampled(_pBuffer) ||
-		_pCopy->m_pTexture->width != pTexture->width ||
+	if (_pCopy->m_pTexture->width != pTexture->width ||
 		_pCopy->m_pTexture->height != pTexture->height)
 		return false;
 
@@ -171,6 +162,7 @@ bool StereoFrames::_restore(const FrameBuffer * _pCopy, FrameBuffer * _pBuffer)
 		_pBuffer->m_pDepthBuffer->m_copied = false;
 		_pBuffer->m_pDepthBuffer->m_resolved = false;
 	}
+	_pBuffer->m_resolved = false;
 	return true;
 }
 
@@ -182,9 +174,7 @@ void StereoFrames::enterLeftEye(FrameBuffer * _pBuffer)
 	if (!m_in.insert(address).second)
 		return;
 
-	// A multisampled buffer cannot take a copy back: the left eye walk draws
-	// over the right eye's picture there
-	if (!_multisampled(_pBuffer) && _save(_pBuffer, m_rightEyes)) {
+	if (_save(_pBuffer, m_rightEyes)) {
 		m_rightAside.insert(address);
 		const FrameBuffer * pLeft = leftEye(_pBuffer);
 		if (pLeft != nullptr)

@@ -59,8 +59,8 @@ void Presenter::applyConfigOverrides()
 	if (config.frameBufferEmulation.nativeResFactor == 0)
 		config.frameBufferEmulation.nativeResFactor = 4;
 
-	LOG(LOG_MINIMAL, "VR: enabled; threaded video and vsync off, %ux native resolution",
-		config.frameBufferEmulation.nativeResFactor);
+	LOG(LOG_MINIMAL, "VR: enabled; threaded video and vsync off, %ux native resolution, MSAA %ux",
+		config.frameBufferEmulation.nativeResFactor, config.video.multisampling);
 }
 
 void Presenter::start()
@@ -107,6 +107,14 @@ void Presenter::start()
 		m_settings.flatMode == 1 ? "always on the screen" : (m_settings.flatMode == 2 ? "always immersive" : "immersive in 3D scenes"),
 		m_settings.screenStereo ? "3D" : "flat", m_settings.screenDepth,
 		m_settings.screenConvergence > 0.0f ? "fixed" : "automatic");
+}
+
+void Presenter::resetRenderer()
+{
+	if (m_session && StereoFrames::get().hasCopies())
+		LOG(LOG_MINIMAL, "VR: renderer reset (window resized or settings applied), eye copies dropped");
+	StereoFrames::get().destroy();
+	Background::get().destroy();
 }
 
 void Presenter::stop()

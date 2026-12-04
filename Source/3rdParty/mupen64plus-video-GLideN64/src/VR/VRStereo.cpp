@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "3DMath.h"
+#include "Config.h"
 #include "FrameBuffer.h"
 #include "gDP.h"
 #include "gSP.h"
@@ -378,6 +379,11 @@ bool _isMainPicture()
 bool Stereo::isImmersiveTarget() const
 {
 	return isImmersiveWalk() && _isMainPicture();
+}
+
+bool Stereo::drawsGameDepth() const
+{
+	return isImmersiveWalk() && config.frameBufferEmulation.copyDepthToRDRAM == Config::cdSoftwareRender;
 }
 
 f32 Stereo::_pictureHeight() const

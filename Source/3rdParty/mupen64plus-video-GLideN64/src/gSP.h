@@ -202,6 +202,10 @@ void gSPDisplayList(u32 dl);
 void gSPBranchList( u32 dl );
 void gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval);
 void gSPBranchLessW( u32 branchdl, u32 vtx, u32 wval );
+// VR: where the game's own camera put a vertex that vr::Stereo moved into an
+// eye's view (x, y, z, w in clip space), and the vertex's clip flags there
+const f32 * gSPGamePosition(const SPVertex & _vtx);
+u8 gSPGameClip(const SPVertex & _vtx);
 void gSPDlistCount(u32 count, u32 v);
 void gSPSprite2DBase(u32 _base );
 void gSPDMATriangles( u32 tris, u32 n );

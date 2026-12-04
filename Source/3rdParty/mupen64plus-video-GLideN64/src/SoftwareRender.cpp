@@ -8,6 +8,26 @@
 #include "SoftwareRender.h"
 #include "DepthBuffer.h"
 #include "Config.h"
+#include "VR/VRStereo.h"
+
+// VR: the game reads its depth buffer back as its own camera saw the scene
+// (sun flares, Z-buffer tests). In an immersive walk vr::Stereo moved the
+// vertices into an eye's view: the depth comes from the game's positions,
+// which each moved vertex keeps.
+static
+const SPVertex * _gamePosition(const SPVertex * _v, SPVertex & _copy)
+{
+	const f32 * game = gSPGamePosition(*_v);
+	if (game == &_v->x)
+		return _v;
+	_copy = *_v;
+	_copy.x = game[0];
+	_copy.y = game[1];
+	_copy.z = game[2];
+	_copy.w = game[3];
+	_copy.clip = gSPGameClip(*_v);
+	return &_copy;
+}
 
 static
 bool calcScreenCoordinates(const SPVertex** _vsrc, vertexclip * _vclip, u32 _numVertex, bool & _clockwise)
@@ -279,17 +299,23 @@ f32 renderTriangles(const SPVertex * _pVertices, const u16 * _pElements, u32 _nu
 	const bool needResterise = (depthBufferList().getCurrent() != nullptr &&
 		config.frameBufferEmulation.copyDepthToRDRAM == Config::cdSoftwareRender &&
 		gDP.otherMode.depthUpdate != 0);
+	const bool gamePositions = vr::Stereo::get().isImmersiveWalk();
+	SPVertex game[3];
 
 	for (u32 i = 0; i < _numElements; i += 3) {
 		u32 orbits = 0;
 		if (_pElements != nullptr) {
 			for (u32 j = 0; j < 3; ++j) {
 				vsrc[j] = &_pVertices[_pElements[i + j]];
+				if (gamePositions)
+					vsrc[j] = _gamePosition(vsrc[j], game[j]);
 				orbits |= vsrc[j]->clip;
 			}
 		} else {
 			for (u32 j = 0; j < 3; ++j) {
 				vsrc[j] = &_pVertices[i + j];
+				if (gamePositions)
+					vsrc[j] = _gamePosition(vsrc[j], game[j]);
 				orbits |= vsrc[j]->clip;
 			}
 		}
@@ -370,6 +396,11 @@ f32 renderAndDrawTriangles(const SPVertex *_pVertices,
 		config.frameBufferEmulation.copyDepthToRDRAM == Config::cdSoftwareRender &&
 		gDP.otherMode.depthUpdate != 0);
 
+	// VR: the depth from the game's positions (see _gamePosition); the height
+	// drawn then covers both the game's and the eye's picture
+	const bool gameDepth = needResterise && vr::Stereo::get().isImmersiveWalk();
+	const bool rasteriseHere = needResterise && !gameDepth;
+
 	auto rasterise = [&maxY](const vertexclip* pVtxClip, bool clockwise)
 	{
 		int dzdx = calcDzDx(pVtxClip);
@@ -393,6 +424,9 @@ f32 renderAndDrawTriangles(const SPVertex *_pVertices,
 			orbits |= vsrc[j]->clip;
 			modify |= vsrc[j]->modify & (MODIFY_XY | MODIFY_Z);
 		}
+		if (gameDepth)
+			maxY = std::max(maxY, _pElements != nullptr ? renderTriangles(_pVertices, _pElements + i, 3) :
+				renderTriangles(_pVertices + i, nullptr, 3));
 
 		if (orbits == 0) {
 			// No clipping is necessary.
@@ -413,7 +447,7 @@ f32 renderAndDrawTriangles(const SPVertex *_pVertices,
 				v.bc1 = (k % 3 == 1) ? 1.0f : 0.0f;
 			}
 
-			if (needResterise)
+			if (rasteriseHere)
 				rasterise(vclip, clockwise);
 			else {
 				for (u32 k = 0; k < 3; ++k)
@@ -448,7 +482,7 @@ f32 renderAndDrawTriangles(const SPVertex *_pVertices,
 				continue;
 			}
 
-			if (needResterise) {
+			if (rasteriseHere) {
 				for (size_t l = 0; l < numVertex; l += 3)
 					rasterise(vclip.data() + l, clockwise);
 			} else {
