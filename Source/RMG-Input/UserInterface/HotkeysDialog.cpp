@@ -12,6 +12,8 @@
 #include "UserInterface/UICommon.hpp"
 #include "common.hpp"
 
+#include <RMG-Core/VR.hpp>
+
 using namespace UserInterface;
 
 HotkeysDialog::HotkeysDialog(QWidget* parent, QList<HotkeySettingMapping> hotkeySettingMappings, 
@@ -66,7 +68,15 @@ HotkeysDialog::HotkeysDialog(QWidget* parent, QList<HotkeySettingMapping> hotkey
         { this->rumblePakKeyButton, SettingsID::Input_Hotkey_RumblePak_InputType, SettingsID::Input_Hotkey_RumblePak_Name, SettingsID::Input_Hotkey_RumblePak_Data, SettingsID::Input_Hotkey_RumblePak_ExtraData },
         { this->noPakKeyButton, SettingsID::Input_Hotkey_NoPak_InputType, SettingsID::Input_Hotkey_NoPak_Name, SettingsID::Input_Hotkey_NoPak_Data, SettingsID::Input_Hotkey_NoPak_ExtraData },
         { this->fullscreenKeyButton, SettingsID::Input_Hotkey_Fullscreen_InputType, SettingsID::Input_Hotkey_Fullscreen_Name, SettingsID::Input_Hotkey_Fullscreen_Data, SettingsID::Input_Hotkey_Fullscreen_ExtraData },
+        { this->vrRecenterKeyButton, SettingsID::Input_Hotkey_VRRecenter_InputType, SettingsID::Input_Hotkey_VRRecenter_Name, SettingsID::Input_Hotkey_VRRecenter_Data, SettingsID::Input_Hotkey_VRRecenter_ExtraData },
     });
+
+    // VR needs a core built with OpenXR
+    if (!CoreHasVR())
+    {
+        this->vrRecenterKeyLabel->setHidden(true);
+        this->vrRecenterKeyButton->setHidden(true);
+    }
 
     // initialize buttons
     for (auto& mapping : this->hotkeySettingMappings)

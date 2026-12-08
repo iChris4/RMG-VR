@@ -15,6 +15,11 @@
 
 #include <string>
 
+// VR, in mupen64plus-core built with OpenXR (see its m64p_vr.h);
+// optional: other cores don't have them
+typedef int        (*ptr_VR_IsEnabled)(void);
+typedef m64p_error (*ptr_VR_Recenter)(void);
+
 namespace m64p
 {
 class CoreApi
@@ -43,6 +48,10 @@ class CoreApi
     ptr_CoreGetRomSettings GetRomSettings;
     ptr_CoreGetAPIVersions GetAPIVersions;
     ptr_CoreErrorMessage ErrorMessage;
+
+    // optional, nullptr when the core doesn't have them
+    ptr_VR_IsEnabled VRIsEnabled;
+    ptr_VR_Recenter VRRecenter;
 
   private:
     bool hooked = false;

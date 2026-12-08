@@ -37,6 +37,7 @@
 #include <RMG-Core/Netplay.hpp>
 #include <RMG-Core/Cheats.hpp>
 #include <RMG-Core/Video.hpp>
+#include <RMG-Core/VR.hpp>
 
 #include <QGuiApplication>
 #include <QApplication>
@@ -180,6 +181,8 @@ struct InputProfile
     InputMapping Hotkey_NoPak;
     bool Hotkey_Fullscreen_Pressed = false;
     InputMapping Hotkey_Fullscreen;
+    bool Hotkey_VRRecenter_Pressed = false;
+    InputMapping Hotkey_VRRecenter;
 };
 
 //
@@ -383,6 +386,7 @@ static void load_settings(void)
         LOAD_INPUT_MAPPING(Hotkey_RumblePak,  Input_Hotkey_RumblePak);
         LOAD_INPUT_MAPPING(Hotkey_NoPak,      Input_Hotkey_NoPak);
         LOAD_INPUT_MAPPING(Hotkey_Fullscreen, Input_Hotkey_Fullscreen);
+        LOAD_INPUT_MAPPING(Hotkey_VRRecenter, Input_Hotkey_VRRecenter);
 
 #undef LOAD_INPUT_MAPPING
     }
@@ -1049,6 +1053,7 @@ static bool check_hotkeys(int Control)
     DEFINE_HOTKEY(Hotkey_RumblePak,             Hotkey_RumblePak_Pressed,     switch_controller_pak(profile, Control, PLUGIN_RAW), );
     DEFINE_HOTKEY(Hotkey_NoPak,                 Hotkey_NoPak_Pressed,         switch_controller_pak(profile, Control, PLUGIN_NONE), );
     DEFINE_HOTKEY(Hotkey_Fullscreen,            Hotkey_Fullscreen_Pressed,    CoreToggleFullscreen(), );
+    DEFINE_HOTKEY(Hotkey_VRRecenter,            Hotkey_VRRecenter_Pressed,    CoreVRRecenter(), );
 
 #undef DEFINE_HOTKEY
     return false;

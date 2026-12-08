@@ -126,9 +126,26 @@ enum class SettingsID
     Game_VR_UnitsPerMeter,
     Game_VR_BackgroundMode,
     Game_VR_BackgroundScale,
+    Game_VR_Mode,
+    Game_VR_CameraHeight,
+    Game_VR_CameraForward,
 
     // VR Settings (the core's VR section)
+    VR_Enabled,
+    VR_TrackingMode,
     VR_UnitsPerMeter,
+    VR_CameraHeight,
+    VR_CameraForward,
+    VR_ScreenDistance,
+    VR_ScreenHeight,
+    VR_RenderScale,
+    VR_RecenterOnStart,
+    VR_ScreenStereo,
+    VR_ScreenDepth,
+    VR_ScreenConvergence,
+    VR_FlatMode,
+    VR_ControllerPort,
+    VR_ControllerRumble,
 
     // GUI KeyBindings
     KeyBinding_RemoveDuplicates,
@@ -160,6 +177,7 @@ enum class SettingsID
     KeyBinding_Load,
     KeyBinding_Cheats,
     KeyBinding_GSButton,
+    KeyBinding_VRRecenter,
     KeyBinding_SaveStateSlot0,
     KeyBinding_SaveStateSlot1,
     KeyBinding_SaveStateSlot2,
@@ -463,6 +481,10 @@ enum class SettingsID
     Input_Hotkey_Fullscreen_Name,
     Input_Hotkey_Fullscreen_Data,
     Input_Hotkey_Fullscreen_ExtraData,
+    Input_Hotkey_VRRecenter_InputType,
+    Input_Hotkey_VRRecenter_Name,
+    Input_Hotkey_VRRecenter_Data,
+    Input_Hotkey_VRRecenter_ExtraData,
 
     // GCA Input Plugin Settings
     GCAInput_Deadzone,

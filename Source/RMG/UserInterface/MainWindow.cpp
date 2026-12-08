@@ -73,6 +73,7 @@
 #include <RMG-Core/Version.hpp>
 #include <RMG-Core/Cheats.hpp>
 #include <RMG-Core/Volume.hpp>
+#include <RMG-Core/VR.hpp>
 #include <RMG-Core/Error.hpp>
 #include <RMG-Core/Video.hpp>
 #include <RMG-Core/Core.hpp>
@@ -834,6 +835,10 @@ void MainWindow::updateActions(bool inEmulation, bool isPaused)
     keyBinding = QString::fromStdString(CoreSettingsGetStringValue(SettingsID::KeyBinding_Screenshot));
     this->action_System_Screenshot->setEnabled(inEmulation);
     this->action_System_Screenshot->setShortcut(QKeySequence(keyBinding));
+    keyBinding = QString::fromStdString(CoreSettingsGetStringValue(SettingsID::KeyBinding_VRRecenter));
+    this->action_System_VRRecenter->setVisible(CoreHasVR());
+    this->action_System_VRRecenter->setEnabled(inEmulation && CoreIsVREnabled());
+    this->action_System_VRRecenter->setShortcut(QKeySequence(keyBinding));
     keyBinding = QString::fromStdString(CoreSettingsGetStringValue(SettingsID::KeyBinding_LimitFPS));
     this->action_System_LimitFPS->setEnabled(inEmulation && !CoreHasInitNetplay());
     this->action_System_LimitFPS->setShortcut(QKeySequence(keyBinding));
@@ -1108,7 +1113,8 @@ void MainWindow::configureActions(void)
         this->action_System_StartRom, this->action_System_OpenCombo,
         this->action_System_Shutdown, this->action_System_SoftReset,
         this->action_System_HardReset, this->action_System_Pause,
-        this->action_System_Screenshot, this->action_System_LimitFPS,
+        this->action_System_Screenshot, this->action_System_VRRecenter,
+        this->action_System_LimitFPS,
         this->actionSpeed25, this->actionSpeed50, this->actionSpeed75,
         this->actionSpeed100, this->actionSpeed125, this->actionSpeed150,
         this->actionSpeed175, this->actionSpeed200, this->actionSpeed225,
@@ -1234,6 +1240,7 @@ void MainWindow::connectActionSignals(void)
     connect(this->action_System_Pause, &QAction::triggered, this, &MainWindow::on_Action_System_Pause);
     connect(this->action_System_Screenshot, &QAction::triggered, this,
             &MainWindow::on_Action_System_Screenshot);
+    connect(this->action_System_VRRecenter, &QAction::triggered, this, &MainWindow::on_Action_System_VRRecenter);
     connect(this->action_System_LimitFPS, &QAction::triggered, this, &MainWindow::on_Action_System_LimitFPS);
     connect(this->action_System_SaveState, &QAction::triggered, this, &MainWindow::on_Action_System_SaveState);
     connect(this->action_System_SaveAs, &QAction::triggered, this, &MainWindow::on_Action_System_SaveAs);
@@ -1756,6 +1763,14 @@ void MainWindow::on_Action_System_Screenshot(void)
     if (!CoreTakeScreenshot())
     {
         this->showErrorMessage("CoreTakeScreenshot() Failed", QString::fromStdString(CoreGetError()));
+    }
+}
+
+void MainWindow::on_Action_System_VRRecenter(void)
+{
+    if (!CoreVRRecenter())
+    {
+        this->showErrorMessage("CoreVRRecenter() Failed", QString::fromStdString(CoreGetError()));
     }
 }
 

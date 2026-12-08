@@ -37,6 +37,9 @@ bool CoreApi::Hook(m64p_dynlib_handle handle)
     HOOK_FUNC(handle, Core, GetAPIVersions);
     HOOK_FUNC(handle, Core, ErrorMessage);
 
+    this->VRIsEnabled = reinterpret_cast<ptr_VR_IsEnabled>(CoreGetLibrarySymbol(handle, "VR_IsEnabled"));
+    this->VRRecenter = reinterpret_cast<ptr_VR_Recenter>(CoreGetLibrarySymbol(handle, "VR_Recenter"));
+
     this->handle = handle;
     this->hooked = true;
     return true;
@@ -55,6 +58,8 @@ bool CoreApi::Unhook(void)
     UNHOOK_FUNC(Core, GetRomSettings);
     UNHOOK_FUNC(Core, GetAPIVersions);
     UNHOOK_FUNC(Core, ErrorMessage);
+    this->VRIsEnabled = nullptr;
+    this->VRRecenter = nullptr;
 
     this->handle = nullptr;
     this->hooked = false;
