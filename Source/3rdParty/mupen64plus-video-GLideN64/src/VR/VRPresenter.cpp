@@ -71,10 +71,7 @@ void Presenter::start()
 	if (!m_enabled)
 		return;
 
-	m_settings = Settings();
-	if (coreApi().ReadSettings != nullptr)
-		coreApi().ReadSettings(m_settings);
-	m_settings.screenDepth = std::max(0.0f, std::min(m_settings.screenDepth, 0.95f));
+	_readSettings(false);
 
 	m_info = m64p_vr_swapchain_info{};
 	m_info.size = sizeof(m_info);
@@ -91,7 +88,8 @@ void Presenter::start()
 	m_presentsSinceLock = 0;
 	m_lastPresented = 0;
 	m_mode = StereoMode::Off;
-	m_immersive = m_settings.flatMode != 1;
+	const int flatMode = Elements::get().flatMode(m_settings.flatMode);
+	m_immersive = flatMode != 1;
 	m_framesWithPerspective = 0;
 	m_framesWithoutPerspective = 0;
 	m_records.clear();
@@ -104,7 +102,7 @@ void Presenter::start()
 	_updateTrace();
 	LOG(LOG_MINIMAL, "VR: session started, eye images %ux%u; %s; screen %s, depth %.2f, convergence %s",
 		m_info.width, m_info.height,
-		m_settings.flatMode == 1 ? "always on the screen" : (m_settings.flatMode == 2 ? "always immersive" : "immersive in 3D scenes"),
+		flatMode == 1 ? "always on the screen" : (flatMode == 2 ? "always immersive" : "immersive in 3D scenes"),
 		m_settings.screenStereo ? "3D" : "flat", m_settings.screenDepth,
 		m_settings.screenConvergence > 0.0f ? "fixed" : "automatic");
 }
@@ -131,6 +129,26 @@ void Presenter::stop()
 	m_records.clear();
 	LOG(LOG_MINIMAL, "VR: session stopped after %u pictures (%u immersive; %u game frames drawn before the last was shown)",
 		m_presented, m_presentedImmersive, Stereo::get().takeFramesAhead());
+}
+
+// The [VR] keys of the plugin. They are read again while the game runs, so
+// the frontend's changes apply at once.
+void Presenter::_readSettings(bool _logChange)
+{
+	Settings settings;
+	if (coreApi().ReadSettings != nullptr)
+		coreApi().ReadSettings(settings);
+	settings.screenDepth = std::max(0.0f, std::min(settings.screenDepth, 0.95f));
+	const bool changed = settings.screenStereo != m_settings.screenStereo
+		|| settings.screenDepth != m_settings.screenDepth
+		|| settings.screenConvergence != m_settings.screenConvergence
+		|| settings.flatMode != m_settings.flatMode;
+	m_settings = settings;
+	m_nextSettingsRead = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+	if (_logChange && changed)
+		LOG(LOG_MINIMAL, "VR: settings changed: screen %s, depth %.2f, convergence %s, flat mode %d",
+			m_settings.screenStereo ? "3D" : "flat", m_settings.screenDepth,
+			m_settings.screenConvergence > 0.0f ? "fixed" : "automatic", m_settings.flatMode);
 }
 
 // The trace covers the two pictures before the requested one and that one.
@@ -199,9 +217,13 @@ void Presenter::_lockFrame()
 	Elements::get().endFrame();
 	const bool immersiveFrame = stats.perspective;
 	trace("frame: %s, game camera %.1f deg", stats.perspective ? "3D" : "no 3D", stats.cameraFovY);
-	if (m_settings.flatMode == 1) {
+	if (std::chrono::steady_clock::now() >= m_nextSettingsRead)
+		_readSettings(true);
+	// the game's settings may change while it runs
+	const int flatMode = Elements::get().flatMode(m_settings.flatMode);
+	if (flatMode == 1) {
 		m_immersive = false;
-	} else if (m_settings.flatMode == 2) {
+	} else if (flatMode == 2) {
 		m_immersive = true;
 	} else if (m_haveFrame) {
 		if (immersiveFrame) {
@@ -224,9 +246,15 @@ void Presenter::_lockFrame()
 	if (coreApi().GetFrame(&frame) == M64ERR_SUCCESS) {
 		m_frame = frame;
 		m_haveFrame = true;
+		f32 cameraOffset[3];
+		Elements::get().cameraOffset(frame.camera_offset, cameraOffset);
 		for (u32 eye = 0; eye < 2; ++eye)
-			_setupEye(frame.rig[eye], frame.camera_offset, m_setup.eyes[eye]);
+			_setupEye(frame.rig[eye], cameraOffset, m_setup.eyes[eye]);
 		m_setup.unitsPerMeter = Elements::get().unitsPerMeter(frame.units_per_meter > 0.0f ? frame.units_per_meter : 100.0f);
+		trace("eyes at %.3f,%.3f,%.3f and %.3f,%.3f,%.3f m (camera offset %.2f,%.2f,%.2f m), %.1f units/m",
+			m_setup.eyes[0].position[0], m_setup.eyes[0].position[1], m_setup.eyes[0].position[2],
+			m_setup.eyes[1].position[0], m_setup.eyes[1].position[1], m_setup.eyes[1].position[2],
+			cameraOffset[0], cameraOffset[1], cameraOffset[2], m_setup.unitsPerMeter);
 		// The virtual screen of the overlays is the cinema screen
 		m_setup.screenDistance = frame.screen_distance > 0.0f ? frame.screen_distance : 2.0f;
 		m_setup.screenHeight = frame.screen_height > 0.0f ? frame.screen_height : 1.5f;

@@ -117,6 +117,32 @@ const char * _backgroundName(BackgroundMode _mode)
 	}
 }
 
+// The FlatMode values: immersive in 3D scenes, always the screen, always immersive
+const char * const ModeNames[] = { "Auto", "Screen", "Immersive" };
+
+int _modeFromName(const std::string & _name)
+{
+	for (int i = 0; i < 3; ++i) {
+		if (_name == ModeNames[i])
+			return i;
+	}
+	return -1;
+}
+
+// The game's settings that only the frontend sets, for the log
+std::string _gameViewText(int _mode, bool _haveHeight, f32 _height, bool _haveForward, f32 _forward)
+{
+	char height[24] = "default", forward[24] = "default";
+	if (_haveHeight)
+		std::snprintf(height, sizeof(height), "%.2f m", _height);
+	if (_haveForward)
+		std::snprintf(forward, sizeof(forward), "%.2f m", _forward);
+	char text[96];
+	std::snprintf(text, sizeof(text), "mode %s, camera height %s, forward %s",
+		_mode >= 0 ? ModeNames[_mode] : "default", height, forward);
+	return text;
+}
+
 template <typename T>
 bool _parse(const std::string & _name, T _count, const char * (*_nameOf)(T), T & _value)
 {
@@ -206,6 +232,9 @@ void Elements::startGame(const char * _romName)
 	m_backgroundMode = BackgroundMode::Black;
 	m_backgroundScale = 1.0f;
 	m_unitsPerMeter = 0.0f;
+	m_flatMode = -1;
+	m_haveCameraHeight = m_haveCameraForward = false;
+	m_cameraHeight = m_cameraForward = 0.0f;
 	m_frame.clear();
 	m_last.clear();
 	m_picker = false;
@@ -220,9 +249,10 @@ void Elements::startGame(const char * _romName)
 	m_noticeUntil = 0;
 	_load();
 	_loadGame();
-	LOG(LOG_MINIMAL, "VR: %u element rules for %s; background %s x%.2f, %s units/m (game settings in %s)",
+	LOG(LOG_MINIMAL, "VR: %u element rules for %s; background %s x%.2f, %s units/m, %s (game settings in %s)",
 		static_cast<u32>(m_rules.size()), m_romName.c_str(), _backgroundName(m_backgroundMode), m_backgroundScale,
 		m_unitsPerMeter > 0.0f ? std::to_string(m_unitsPerMeter).c_str() : "default",
+		_gameViewText(m_flatMode, m_haveCameraHeight, m_cameraHeight, m_haveCameraForward, m_cameraForward).c_str(),
 		m_testFile ? "the test file" : (m_gameSection.empty() ? "nowhere" : m_gameSection.c_str()));
 
 	// Tests: picker keys on given frames
@@ -289,6 +319,15 @@ void Elements::_load()
 				m_backgroundScale = std::max(1.0f, std::min(static_cast<f32>(std::atof(value.c_str())), 8.0f));
 			else if (key == "UnitsPerMeter")
 				m_unitsPerMeter = std::max(0.0f, static_cast<f32>(std::atof(value.c_str())));
+			else if (key == "Mode")
+				m_flatMode = _modeFromName(value);
+			else if (key == "CameraHeight") {
+				m_cameraHeight = std::max(-10.0f, std::min(static_cast<f32>(std::atof(value.c_str())), 10.0f));
+				m_haveCameraHeight = true;
+			} else if (key == "CameraForward") {
+				m_cameraForward = std::max(-10.0f, std::min(static_cast<f32>(std::atof(value.c_str())), 10.0f));
+				m_haveCameraForward = true;
+			}
 		} else if (section == "[Elements]") {
 			// kind after3D texture combiner match placement
 			std::stringstream fields(line);
@@ -330,6 +369,16 @@ void Elements::_save() const
 		file << "BackgroundMode=" << _backgroundName(m_backgroundMode) << "\n";
 		std::snprintf(text, sizeof(text), "BackgroundScale=%.2f\nUnitsPerMeter=%.3g\n", m_backgroundScale, m_unitsPerMeter);
 		file << text;
+		if (m_flatMode >= 0)
+			file << "Mode=" << ModeNames[m_flatMode] << "\n";
+		if (m_haveCameraHeight) {
+			std::snprintf(text, sizeof(text), "CameraHeight=%.3g\n", m_cameraHeight);
+			file << text;
+		}
+		if (m_haveCameraForward) {
+			std::snprintf(text, sizeof(text), "CameraForward=%.3g\n", m_cameraForward);
+			file << text;
+		}
 	}
 	file << "[Elements]\n";
 	file << "# kind after3D texture combiner match placement\n";
@@ -347,6 +396,9 @@ namespace {
 const char * const KeyBackgroundMode = "VR_BackgroundMode";
 const char * const KeyBackgroundScale = "VR_BackgroundScale";
 const char * const KeyUnitsPerMeter = "VR_UnitsPerMeter";
+const char * const KeyMode = "VR_Mode";
+const char * const KeyCameraHeight = "VR_CameraHeight";
+const char * const KeyCameraForward = "VR_CameraForward";
 }
 
 // Missing keys are the defaults: the frontend writes only what differs
@@ -368,6 +420,13 @@ void Elements::_loadGame()
 	m_backgroundMode = mode;
 	m_backgroundScale = scale;
 	m_unitsPerMeter = unitsPerMeter;
+
+	// Set in the frontend's game settings, never by the picker
+	m_flatMode = api.GetGameString(m_gameSection, KeyMode, name) ? _modeFromName(name) : -1;
+	m_haveCameraHeight = api.GetGameFloat(m_gameSection, KeyCameraHeight, value);
+	m_cameraHeight = m_haveCameraHeight ? std::max(-10.0f, std::min(value, 10.0f)) : 0.0f;
+	m_haveCameraForward = api.GetGameFloat(m_gameSection, KeyCameraForward, value);
+	m_cameraForward = m_haveCameraForward ? std::max(-10.0f, std::min(value, 10.0f)) : 0.0f;
 }
 
 // Into the config at once, to the file at the next sync
@@ -396,7 +455,11 @@ void Elements::_syncGame()
 	if (m_gameSavePending && coreApi().SaveGameSection != nullptr)
 		coreApi().SaveGameSection(m_gameSection);
 	m_gameSavePending = false;
+	const std::string before = _gameViewText(m_flatMode, m_haveCameraHeight, m_cameraHeight, m_haveCameraForward, m_cameraForward);
 	_loadGame();
+	const std::string after = _gameViewText(m_flatMode, m_haveCameraHeight, m_cameraHeight, m_haveCameraForward, m_cameraForward);
+	if (after != before)
+		LOG(LOG_MINIMAL, "VR: game settings changed: %s", after.c_str());
 }
 
 void Elements::_notice(const char * _format, ...)
@@ -448,6 +511,13 @@ f32 Elements::unitsPerMeter(f32 _configured)
 {
 	m_configuredUnitsPerMeter = _configured;
 	return m_unitsPerMeter > 0.0f ? m_unitsPerMeter : _configured;
+}
+
+void Elements::cameraOffset(const f32 _configured[3], f32 _offset[3]) const
+{
+	_offset[0] = _configured[0];
+	_offset[1] = m_haveCameraHeight ? m_cameraHeight : _configured[1];
+	_offset[2] = m_haveCameraForward ? -m_cameraForward : _configured[2];
 }
 
 // ---------------------------------------------------------------- draws

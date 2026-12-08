@@ -14,6 +14,7 @@
 //   (title screens, menus) and when FlatMode asks for it.
 
 #include <array>
+#include <chrono>
 #include <map>
 #include <set>
 
@@ -86,6 +87,7 @@ private:
 		u32 width = 0, height = 0;  // picture size in N64 pixels
 	};
 
+	void _readSettings(bool _logChange);
 	void _lockFrame();
 	void _presentScreen(const BufferRecord * _record, const ScreenPart * _parts, u32 _count,
 		s32 _areaX, s32 _areaY, s32 _areaWidth, s32 _areaHeight);
@@ -106,6 +108,7 @@ private:
 	std::array<std::array<EyeTarget, MaxImages>, 2> m_targets{};
 	m64p_vr_swapchain_info m_info{};
 	Settings m_settings;
+	std::chrono::steady_clock::time_point m_nextSettingsRead;
 	bool m_enabled = false;
 	bool m_session = false;
 	f32 m_aspect = 4.0f / 3.0f;   // of the last picture on the screen
