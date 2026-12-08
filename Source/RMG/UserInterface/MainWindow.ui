@@ -92,6 +92,7 @@
     <addaction name="action_System_Pause"/>
     <addaction name="separator"/>
     <addaction name="action_System_Screenshot"/>
+    <addaction name="action_System_VRRecenter"/>
     <addaction name="separator"/>
     <addaction name="action_System_LimitFPS"/>
     <addaction name="menuSpeedFactor"/>
@@ -259,6 +260,17 @@
    </property>
    <property name="text">
     <string>Scree&amp;nshot</string>
+   </property>
+  </action>
+  <action name="action_System_VRRecenter">
+   <property name="icon">
+    <iconset theme="eye-line"/>
+   </property>
+   <property name="text">
+    <string>Recenter &amp;VR View</string>
+   </property>
+   <property name="toolTip">
+    <string>Make where you look now the forward direction and home position of the VR view</string>
    </property>
   </action>
   <action name="action_System_LimitFPS">

@@ -115,6 +115,24 @@
         </layout>
        </item>
        <item>
+        <layout class="QHBoxLayout" name="vrRecenterKeyLayout">
+         <item>
+          <widget class="QLabel" name="vrRecenterKeyLabel">
+           <property name="text">
+            <string>Recenter VR View</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="UserInterface::Widget::HotkeyButton" name="vrRecenterKeyButton">
+           <property name="text">
+            <string/>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
         <layout class="QHBoxLayout" name="horizontalLayout_78">
          <item>
           <widget class="QLabel" name="label_75">

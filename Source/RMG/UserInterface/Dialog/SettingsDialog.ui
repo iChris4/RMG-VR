@@ -844,6 +844,24 @@
                     </layout>
                    </item>
                    <item>
+                    <layout class="QHBoxLayout" name="vrRecenterKeyLayout">
+                     <item>
+                      <widget class="QLabel" name="vrRecenterKeyLabel">
+                       <property name="text">
+                        <string>Recenter VR View</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="KeybindButton" name="vrRecenterKeyButton">
+                       <property name="text">
+                        <string/>
+                       </property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                   <item>
                     <layout class="QHBoxLayout" name="horizontalLayout_78">
                      <item>
                       <widget class="QLabel" name="label_75">
@@ -2548,6 +2566,47 @@
               </attribute>
               <layout class="QVBoxLayout" name="gameVRVerticalLayout">
                <item>
+                <layout class="QHBoxLayout" name="gameVRModeLayout">
+                 <item>
+                  <widget class="QLabel" name="gameVRModeLabel">
+                   <property name="toolTip">
+                    <string>Where this game is shown in the headset</string>
+                   </property>
+                   <property name="text">
+                    <string>Mode</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QComboBox" name="gameVRModeComboBox">
+                   <property name="toolTip">
+                    <string>Where this game is shown in the headset:&#10;Automatic: in immersive 3D around you, on the virtual screen when a frame can't be (title screens, some cut scenes)&#10;Virtual screen only: always on the virtual screen&#10;Immersive 3D only: never on the virtual screen&#10;Default: the VR setting for all games</string>
+                   </property>
+                   <item>
+                    <property name="text">
+                     <string>Default</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>Automatic</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>Virtual Screen Only</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>Immersive 3D Only</string>
+                    </property>
+                   </item>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item>
                 <layout class="QHBoxLayout" name="gameVRUnitsPerMeterLayout">
                  <item>
                   <widget class="QLabel" name="gameVRUnitsPerMeterLabel">
@@ -2582,6 +2641,82 @@
                   </widget>
                  </item>
                 </layout>
+               </item>
+               <item>
+                <widget class="QGroupBox" name="gameVRCameraGroupBox">
+                 <property name="toolTip">
+                  <string>Moves the game camera in immersive 3D for this game, instead of the VR setting for all games</string>
+                 </property>
+                 <property name="title">
+                  <string>Camera Offset For This Game</string>
+                 </property>
+                 <property name="checkable">
+                  <bool>true</bool>
+                 </property>
+                 <property name="checked">
+                  <bool>false</bool>
+                 </property>
+                 <layout class="QFormLayout" name="gameVRCameraFormLayout">
+                  <item row="0" column="0">
+                   <widget class="QLabel" name="gameVRCameraHeightLabel">
+                    <property name="text">
+                     <string>Height</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="1">
+                   <widget class="QDoubleSpinBox" name="gameVRCameraHeightSpinBox">
+                    <property name="toolTip">
+                     <string>Raises the game camera, in meters; negative values lower it</string>
+                    </property>
+                    <property name="suffix">
+                     <string> m</string>
+                    </property>
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>-10.000000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>10.000000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>0.050000</double>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="0">
+                   <widget class="QLabel" name="gameVRCameraForwardLabel">
+                    <property name="text">
+                     <string>Forward</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="1">
+                   <widget class="QDoubleSpinBox" name="gameVRCameraForwardSpinBox">
+                    <property name="toolTip">
+                     <string>Moves the game camera forward, in meters; negative values move it back</string>
+                    </property>
+                    <property name="suffix">
+                     <string> m</string>
+                    </property>
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>-10.000000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>10.000000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>0.050000</double>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
                </item>
                <item>
                 <layout class="QHBoxLayout" name="gameVRBackgroundModeLayout">
@@ -3272,6 +3407,543 @@
            </item>
           </layout>
          </widget>
+         <widget class="QWidget" name="vrTab">
+          <attribute name="title">
+           <string>VR</string>
+          </attribute>
+          <layout class="QVBoxLayout" name="vrTabLayout">
+           <item>
+            <widget class="QScrollArea" name="vrScrollArea">
+             <property name="frameShape">
+              <enum>QFrame::Shape::NoFrame</enum>
+             </property>
+             <property name="horizontalScrollBarPolicy">
+              <enum>Qt::ScrollBarPolicy::ScrollBarAlwaysOff</enum>
+             </property>
+             <property name="widgetResizable">
+              <bool>true</bool>
+             </property>
+             <widget class="QWidget" name="vrScrollAreaContents">
+              <layout class="QVBoxLayout" name="vrContentsLayout">
+               <property name="leftMargin">
+                <number>0</number>
+               </property>
+               <property name="topMargin">
+                <number>0</number>
+               </property>
+               <property name="rightMargin">
+                <number>0</number>
+               </property>
+               <property name="bottomMargin">
+                <number>0</number>
+               </property>
+               <item>
+                <widget class="QCheckBox" name="vrEnabledCheckBox">
+                 <property name="toolTip">
+                  <string>Shows games in an OpenXR headset (SteamVR, Virtual Desktop, ...) when one is connected; without one they play on the desktop as usual. Needs the GLideN64 video plugin.</string>
+                 </property>
+                 <property name="text">
+                  <string>Play in a VR headset</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QGroupBox" name="vrHeadsetGroupBox">
+                 <property name="title">
+                  <string>Headset</string>
+                 </property>
+                 <layout class="QFormLayout" name="vrHeadsetFormLayout">
+                  <item row="0" column="0">
+                   <widget class="QLabel" name="vrTrackingModeLabel">
+                    <property name="text">
+                     <string>Head Tracking</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="1">
+                   <widget class="QComboBox" name="vrTrackingModeComboBox">
+                    <property name="toolTip">
+                     <string>What the view follows:&#10;Rotation and position: turning and moving your head (6DoF)&#10;Rotation only: turning your head (3DoF)&#10;None: the picture stays in front of your eyes</string>
+                    </property>
+                    <item>
+                     <property name="text">
+                      <string>Rotation and Position (6DoF)</string>
+                     </property>
+                    </item>
+                    <item>
+                     <property name="text">
+                      <string>Rotation Only (3DoF)</string>
+                     </property>
+                    </item>
+                    <item>
+                     <property name="text">
+                      <string>None</string>
+                     </property>
+                    </item>
+                   </widget>
+                  </item>
+                  <item row="1" column="0">
+                   <widget class="QLabel" name="vrRenderScaleLabel">
+                    <property name="text">
+                     <string>Resolution</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="1">
+                   <widget class="QDoubleSpinBox" name="vrRenderScaleSpinBox">
+                    <property name="toolTip">
+                     <string>Multiplies the resolution per eye the headset asks for. Higher is sharper and slower.</string>
+                    </property>
+                    <property name="prefix">
+                     <string>x</string>
+                    </property>
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.250000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>4.000000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>0.050000</double>
+                    </property>
+                    <property name="value">
+                     <double>1.000000</double>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="0" colspan="2">
+                   <widget class="QCheckBox" name="vrRecenterOnStartCheckBox">
+                    <property name="toolTip">
+                     <string>Makes where you look when the game starts the forward direction and home position of the view</string>
+                    </property>
+                    <property name="text">
+                     <string>Recenter the view when the game starts</string>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
+               <item>
+                <widget class="QGroupBox" name="vrWorldGroupBox">
+                 <property name="title">
+                  <string>Immersive 3D</string>
+                 </property>
+                 <layout class="QFormLayout" name="vrWorldFormLayout">
+                  <item row="0" column="0">
+                   <widget class="QLabel" name="vrFlatModeLabel">
+                    <property name="text">
+                     <string>Mode</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="1">
+                   <widget class="QComboBox" name="vrFlatModeComboBox">
+                    <property name="toolTip">
+                     <string>Where games are shown in the headset (each game can change it in its VR settings):&#10;Automatic: in immersive 3D around you, on the virtual screen when a frame can't be (title screens, some cut scenes)&#10;Virtual screen only: always on the virtual screen&#10;Immersive 3D only: never on the virtual screen</string>
+                    </property>
+                    <item>
+                     <property name="text">
+                      <string>Automatic</string>
+                     </property>
+                    </item>
+                    <item>
+                     <property name="text">
+                      <string>Virtual Screen Only</string>
+                     </property>
+                    </item>
+                    <item>
+                     <property name="text">
+                      <string>Immersive 3D Only</string>
+                     </property>
+                    </item>
+                   </widget>
+                  </item>
+                  <item row="1" column="0">
+                   <widget class="QLabel" name="vrUnitsPerMeterLabel">
+                    <property name="text">
+                     <string>Units Per Meter</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="1">
+                   <widget class="QDoubleSpinBox" name="vrUnitsPerMeterSpinBox">
+                    <property name="toolTip">
+                     <string>How many of the game's units make a meter (world scale). Larger values make the world smaller around you. It depends on the game: each game can change it in its VR settings.</string>
+                    </property>
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.010000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>100000.000000</double>
+                    </property>
+                    <property name="stepType">
+                     <enum>QAbstractSpinBox::StepType::AdaptiveDecimalStepType</enum>
+                    </property>
+                    <property name="value">
+                     <double>100.000000</double>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="0">
+                   <widget class="QLabel" name="vrCameraHeightLabel">
+                    <property name="text">
+                     <string>Camera Height</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="1">
+                   <widget class="QDoubleSpinBox" name="vrCameraHeightSpinBox">
+                    <property name="toolTip">
+                     <string>Raises the game camera, in meters; negative values lower it</string>
+                    </property>
+                    <property name="suffix">
+                     <string> m</string>
+                    </property>
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>-10.000000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>10.000000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>0.050000</double>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="0">
+                   <widget class="QLabel" name="vrCameraForwardLabel">
+                    <property name="text">
+                     <string>Camera Forward</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="1">
+                   <widget class="QDoubleSpinBox" name="vrCameraForwardSpinBox">
+                    <property name="toolTip">
+                     <string>Moves the game camera forward, in meters; negative values move it back</string>
+                    </property>
+                    <property name="suffix">
+                     <string> m</string>
+                    </property>
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>-10.000000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>10.000000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>0.050000</double>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
+               <item>
+                <widget class="QGroupBox" name="vrScreenGroupBox">
+                 <property name="title">
+                  <string>Virtual Screen</string>
+                 </property>
+                 <layout class="QFormLayout" name="vrScreenFormLayout">
+                  <item row="0" column="0">
+                   <widget class="QLabel" name="vrScreenDistanceLabel">
+                    <property name="text">
+                     <string>Distance</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="1">
+                   <widget class="QDoubleSpinBox" name="vrScreenDistanceSpinBox">
+                    <property name="toolTip">
+                     <string>How far in front of you the virtual screen is, in meters</string>
+                    </property>
+                    <property name="suffix">
+                     <string> m</string>
+                    </property>
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.300000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>50.000000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>0.100000</double>
+                    </property>
+                    <property name="value">
+                     <double>2.000000</double>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="0">
+                   <widget class="QLabel" name="vrScreenHeightLabel">
+                    <property name="text">
+                     <string>Height</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="1">
+                   <widget class="QDoubleSpinBox" name="vrScreenHeightSpinBox">
+                    <property name="toolTip">
+                     <string>How tall the virtual screen is, in meters</string>
+                    </property>
+                    <property name="suffix">
+                     <string> m</string>
+                    </property>
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.100000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>50.000000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>0.100000</double>
+                    </property>
+                    <property name="value">
+                     <double>1.500000</double>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="0" colspan="2">
+                   <widget class="QCheckBox" name="vrScreenStereoCheckBox">
+                    <property name="toolTip">
+                     <string>Shows the game in 3D on the virtual screen, each eye rendered separately</string>
+                    </property>
+                    <property name="text">
+                     <string>3D on the virtual screen</string>
+                    </property>
+                    <property name="checked">
+                     <bool>true</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="0">
+                   <widget class="QLabel" name="vrScreenDepthLabel">
+                    <property name="text">
+                     <string>Depth</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="1">
+                   <widget class="QDoubleSpinBox" name="vrScreenDepthSpinBox">
+                    <property name="toolTip">
+                     <string>How deep the 3D on the virtual screen looks, from 0.00 (flat) to 0.95</string>
+                    </property>
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.000000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>0.950000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>0.050000</double>
+                    </property>
+                    <property name="value">
+                     <double>0.600000</double>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="4" column="0">
+                   <widget class="QLabel" name="vrScreenConvergenceLabel">
+                    <property name="text">
+                     <string>Convergence</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="4" column="1">
+                   <widget class="QDoubleSpinBox" name="vrScreenConvergenceSpinBox">
+                    <property name="toolTip">
+                     <string>The distance, in game units, that appears on the screen itself: nearer things come out of it, farther ones go behind it. Automatic follows what the game shows.</string>
+                    </property>
+                    <property name="specialValueText">
+                     <string>Automatic</string>
+                    </property>
+                    <property name="decimals">
+                     <number>0</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.000000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>100000.000000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>50.000000</double>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
+               <item>
+                <widget class="QGroupBox" name="vrControllersGroupBox">
+                 <property name="title">
+                  <string>VR Controllers</string>
+                 </property>
+                 <layout class="QFormLayout" name="vrControllersFormLayout">
+                  <item row="0" column="0">
+                   <widget class="QLabel" name="vrControllerPortLabel">
+                    <property name="text">
+                     <string>Play As</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="1">
+                   <widget class="QComboBox" name="vrControllerPortComboBox">
+                    <property name="toolTip">
+                     <string>The N64 controller the VR controllers play as. A gamepad set up for it in the input settings keeps working beside them.</string>
+                    </property>
+                    <item>
+                     <property name="text">
+                      <string>Not Used</string>
+                     </property>
+                    </item>
+                    <item>
+                     <property name="text">
+                      <string>Player 1</string>
+                     </property>
+                    </item>
+                    <item>
+                     <property name="text">
+                      <string>Player 2</string>
+                     </property>
+                    </item>
+                    <item>
+                     <property name="text">
+                      <string>Player 3</string>
+                     </property>
+                    </item>
+                    <item>
+                     <property name="text">
+                      <string>Player 4</string>
+                     </property>
+                    </item>
+                   </widget>
+                  </item>
+                  <item row="1" column="0">
+                   <widget class="QLabel" name="vrControllerRumbleLabel">
+                    <property name="text">
+                     <string>Rumble</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="1">
+                   <widget class="QSpinBox" name="vrControllerRumbleSpinBox">
+                    <property name="toolTip">
+                     <string>How strongly the VR controllers vibrate when the game runs the rumble pak (chosen in the input settings)</string>
+                    </property>
+                    <property name="specialValueText">
+                     <string>Off</string>
+                    </property>
+                    <property name="suffix">
+                     <string> %</string>
+                    </property>
+                    <property name="maximum">
+                     <number>100</number>
+                    </property>
+                    <property name="singleStep">
+                     <number>10</number>
+                    </property>
+                    <property name="value">
+                     <number>80</number>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="0" colspan="2">
+                   <widget class="QLabel" name="vrControllersLayoutLabel">
+                    <property name="text">
+                     <string>Left stick: analog stick. Right stick: C buttons, or the D-pad while the right grip is held. A and B: A and B. Left trigger: Z. Left grip: L. Right trigger: R. Menu: Start; hold it to recenter the view.</string>
+                    </property>
+                    <property name="textFormat">
+                     <enum>Qt::TextFormat::PlainText</enum>
+                    </property>
+                    <property name="wordWrap">
+                     <bool>true</bool>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
+               <item>
+                <spacer name="vrVerticalSpacer">
+                 <property name="orientation">
+                  <enum>Qt::Orientation::Vertical</enum>
+                 </property>
+                 <property name="sizeHint" stdset="0">
+                  <size>
+                   <width>20</width>
+                   <height>0</height>
+                  </size>
+                 </property>
+                </spacer>
+               </item>
+              </layout>
+             </widget>
+            </widget>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="emulationInfoLayout_10">
+             <item>
+              <widget class="QLabel" name="infoIconLabel_10">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Minimum" vsizetype="Preferred">
+                 <horstretch>0</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="text">
+                <string/>
+               </property>
+               <property name="wordWrap">
+                <bool>false</bool>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QLabel" name="vrEmulationInfoLabel">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Expanding" vsizetype="Minimum">
+                 <horstretch>0</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="text">
+                <string>Play in a VR headset, Resolution, Recenter and Play As are applied on next emulation run, the others at once</string>
+               </property>
+               <property name="textFormat">
+                <enum>Qt::TextFormat::PlainText</enum>
+               </property>
+               <property name="wordWrap">
+                <bool>true</bool>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+          </layout>
+         </widget>
         </widget>
        </item>
       </layout>
@@ -3314,6 +3986,18 @@
      <y>274</y>
     </hint>
    </hints>
+  </connection>
+  <connection>
+   <sender>vrScreenStereoCheckBox</sender>
+   <signal>toggled(bool)</signal>
+   <receiver>vrScreenDepthSpinBox</receiver>
+   <slot>setEnabled(bool)</slot>
+  </connection>
+  <connection>
+   <sender>vrScreenStereoCheckBox</sender>
+   <signal>toggled(bool)</signal>
+   <receiver>vrScreenConvergenceSpinBox</receiver>
+   <slot>setEnabled(bool)</slot>
   </connection>
  </connections>
 </ui>

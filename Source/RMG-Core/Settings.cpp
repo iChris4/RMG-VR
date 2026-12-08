@@ -383,9 +383,61 @@ static l_Setting get_setting(SettingsID settingId)
     case SettingsID::Game_VR_BackgroundScale:
         setting = {"", "VR_BackgroundScale", 1.0f};
         break;
+    case SettingsID::Game_VR_Mode:
+        setting = {"", "VR_Mode", std::string("")};
+        break;
+    case SettingsID::Game_VR_CameraHeight:
+        setting = {"", "VR_CameraHeight", 0.0f};
+        break;
+    case SettingsID::Game_VR_CameraForward:
+        setting = {"", "VR_CameraForward", 0.0f};
+        break;
 
+    // the descriptions are the core's (src/vr/vr_config.c)
+    case SettingsID::VR_Enabled:
+        setting = {"VR", "Enabled", false, "Render to an OpenXR headset when the video plugin supports it"};
+        break;
+    case SettingsID::VR_TrackingMode:
+        setting = {"VR", "TrackingMode", 0, "Head tracking: 0 = rotation and position (6DoF), 1 = rotation only (3DoF), 2 = none, the picture follows the head"};
+        break;
     case SettingsID::VR_UnitsPerMeter:
         setting = {"VR", "UnitsPerMeter", 100.0f, "Game units per metre in immersive 3D (world scale); depends on the game"};
+        break;
+    case SettingsID::VR_CameraHeight:
+        setting = {"VR", "CameraHeight", 0.0f, "Raises the game camera in immersive 3D, in metres"};
+        break;
+    case SettingsID::VR_CameraForward:
+        setting = {"VR", "CameraForward", 0.0f, "Moves the game camera forward in immersive 3D, in metres"};
+        break;
+    case SettingsID::VR_ScreenDistance:
+        setting = {"VR", "ScreenDistance", 2.0f, "Distance of the virtual screen, in metres"};
+        break;
+    case SettingsID::VR_ScreenHeight:
+        setting = {"VR", "ScreenHeight", 1.5f, "Height of the virtual screen, in metres"};
+        break;
+    case SettingsID::VR_RenderScale:
+        setting = {"VR", "RenderScale", 1.0f, "Multiplier on the headset's recommended per-eye resolution"};
+        break;
+    case SettingsID::VR_RecenterOnStart:
+        setting = {"VR", "RecenterOnStart", true, "Make the head pose at session start the home position and forward direction"};
+        break;
+    case SettingsID::VR_ScreenStereo:
+        setting = {"VR", "ScreenStereo", true, "Show the game in 3D on the virtual screen (each eye rendered separately)"};
+        break;
+    case SettingsID::VR_ScreenDepth:
+        setting = {"VR", "ScreenDepth", 0.6f, "Depth on the virtual screen: parallax at infinity as a fraction of the eye distance (0 = flat, below 1)"};
+        break;
+    case SettingsID::VR_ScreenConvergence:
+        setting = {"VR", "ScreenConvergence", 0.0f, "Depth that appears on the virtual screen plane, in game units; 0 = automatic"};
+        break;
+    case SettingsID::VR_FlatMode:
+        setting = {"VR", "FlatMode", 0, "0 = immersive 3D when the frame allows it, 1 = always on the virtual screen, 2 = never fall back to the screen"};
+        break;
+    case SettingsID::VR_ControllerPort:
+        setting = {"VR", "ControllerPort", 1, "N64 controller the VR controllers play as, 1 to 4, on top of the input plugin's settings for it; 0 = not used"};
+        break;
+    case SettingsID::VR_ControllerRumble:
+        setting = {"VR", "ControllerRumble", 0.8f, "Vibration of the VR controllers when the game runs the rumble pak (chosen in the input plugin), 0 to 1; 0 = off"};
         break;
 
     case SettingsID::KeyBinding_RemoveDuplicates:
@@ -474,6 +526,9 @@ static l_Setting get_setting(SettingsID settingId)
         break;
     case SettingsID::KeyBinding_GSButton:
         setting = {SETTING_SECTION_KEYBIND, "GSButton", std::string("F9")};
+        break;
+    case SettingsID::KeyBinding_VRRecenter:
+        setting = {SETTING_SECTION_KEYBIND, "VRRecenter", std::string("F8")};
         break;
     case SettingsID::KeyBinding_SaveStateSlot0:
         setting = {SETTING_SECTION_KEYBIND, "SaveStateSlot0", std::string("Ctrl+0")};
@@ -1366,6 +1421,18 @@ static l_Setting get_setting(SettingsID settingId)
         break;
     case SettingsID::Input_Hotkey_Fullscreen_ExtraData:
         setting = {"", "Hotkey_Fullscreen_ExtraData" };
+        break;
+    case SettingsID::Input_Hotkey_VRRecenter_InputType:
+        setting = {"", "Hotkey_VRRecenter_InputType" };
+        break;
+    case SettingsID::Input_Hotkey_VRRecenter_Name:
+        setting = {"", "Hotkey_VRRecenter_Name" };
+        break;
+    case SettingsID::Input_Hotkey_VRRecenter_Data:
+        setting = {"", "Hotkey_VRRecenter_Data" };
+        break;
+    case SettingsID::Input_Hotkey_VRRecenter_ExtraData:
+        setting = {"", "Hotkey_VRRecenter_ExtraData" };
         break;
 
     case SettingsID::GCAInput_Deadzone:

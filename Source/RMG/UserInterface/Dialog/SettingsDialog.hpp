@@ -84,6 +84,7 @@ class SettingsDialog : public QDialog, private Ui::SettingsDialog
     void loadPluginSettings(void);
     void loadDirectorySettings(void);
     void load64DDSettings(void);
+    void loadVRSettings(void);
     void loadHotkeySettings(void);
     void loadInterfaceGeneralSettings(void);
     void loadInterfaceEmulationSettings(void);
@@ -100,6 +101,7 @@ class SettingsDialog : public QDialog, private Ui::SettingsDialog
     void loadDefaultPluginSettings(void);
     void loadDefaultDirectorySettings(void);
     void loadDefault64DDSettings(void);
+    void loadDefaultVRSettings(void);
     void loadDefaultHotkeySettings(void);
     void loadDefaultInterfaceGeneralSettings(void);
     void loadDefaultInterfaceEmulationSettings(void);
@@ -117,6 +119,7 @@ class SettingsDialog : public QDialog, private Ui::SettingsDialog
     void savePluginSettings(void);
     void saveDirectorySettings(void);
     void save64DDSettings(void);
+    void saveVRSettings(void);
     void saveHotkeySettings(void);
     void saveInterfaceGeneralSettings(void);
     void saveInterfaceEmulationSettings(void);
@@ -127,6 +130,7 @@ class SettingsDialog : public QDialog, private Ui::SettingsDialog
 
     void commonHotkeySettings(SettingsDialogAction);
     void commonPluginSettings(SettingsDialogAction);
+    void commonVRSettings(SettingsDialogAction);
 
     void setIconsForEmulationInfoText(void);
     void hideEmulationInfoText(void);

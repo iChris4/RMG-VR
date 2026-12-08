@@ -22,7 +22,9 @@
 #include <QLabel>
 #include <QDir>
 
+#include <algorithm>
 #include <iterator>
+#include <cmath>
 
 #include <RMG-Core/CachedRomHeaderAndSettings.hpp>
 #include <RMG-Core/Directories.hpp>
@@ -30,6 +32,7 @@
 #include <RMG-Core/Settings.hpp>
 #include <RMG-Core/Error.hpp>
 #include <RMG-Core/Rom.hpp>
+#include <RMG-Core/VR.hpp>
 
 using namespace UserInterface::Dialog;
 using namespace Utilities;
@@ -55,12 +58,18 @@ enum class SettingsDialogTab
     Plugin     = 12,
     Directory  = 13,
     N64DD      = 14,
-    Invalid    = 15
+    VR         = 15,
+    Invalid    = 16
 };
 
 // VR background modes, as the video plugin (GLideN64) names
 // them, in the order of the background mode combobox
 static const char* VRBackgroundModes[] = { "Black", "Fill", "Scale", "Stretch", "Sphere" };
+
+// VR modes of a game, as the video plugin names them, in the order
+// of the core's FlatMode values and of the mode comboboxes (the game
+// one has Default first)
+static const char* VRModes[] = { "Auto", "Screen", "Immersive" };
 
 
 //
@@ -132,6 +141,33 @@ SettingsDialog::SettingsDialog(QWidget *parent, QString file) : QDialog(parent)
 #ifndef UPDATER
     this->checkForUpdatesCheckBox->setHidden(true);
 #endif // !UPDATER
+
+    // one column for the labels of the VR tab's groups
+    QLabel* vrLabels[] =
+    {
+        this->vrTrackingModeLabel, this->vrRenderScaleLabel, this->vrFlatModeLabel,
+        this->vrUnitsPerMeterLabel, this->vrCameraHeightLabel, this->vrCameraForwardLabel,
+        this->vrScreenDistanceLabel, this->vrScreenHeightLabel, this->vrScreenDepthLabel,
+        this->vrScreenConvergenceLabel, this->vrControllerPortLabel, this->vrControllerRumbleLabel
+    };
+    int vrLabelWidth = 0;
+    for (QLabel* label : vrLabels)
+    {
+        vrLabelWidth = std::max(vrLabelWidth, label->sizeHint().width());
+    }
+    for (QLabel* label : vrLabels)
+    {
+        label->setMinimumWidth(vrLabelWidth);
+    }
+
+    // VR needs a core built with OpenXR
+    if (!CoreHasVR())
+    {
+        this->tabWidget->setTabVisible(this->tabWidget->indexOf(this->vrTab), false);
+        this->innerGameTabWidget->setTabVisible(this->innerGameTabWidget->indexOf(this->innerGameVRTab), false);
+        this->vrRecenterKeyLabel->setHidden(true);
+        this->vrRecenterKeyButton->setHidden(true);
+    }
 }
 
 SettingsDialog::~SettingsDialog(void)
@@ -226,6 +262,9 @@ void SettingsDialog::restoreDefaults(int stackedWidgetIndex)
     case SettingsDialogTab::N64DD:
         this->loadDefault64DDSettings();
         break;
+    case SettingsDialogTab::VR:
+        this->loadDefaultVRSettings();
+        break;
     }
 }
 
@@ -285,6 +324,9 @@ void SettingsDialog::loadSettings(int stackedWidgetIndex)
         break;
     case SettingsDialogTab::N64DD:
         this->load64DDSettings();
+        break;
+    case SettingsDialogTab::VR:
+        this->loadVRSettings();
         break;
     }
 }
@@ -431,6 +473,31 @@ void SettingsDialog::loadGameVRSettings(void)
     }
     this->gameVRBackgroundModeComboBox->setCurrentIndex(modeIndex);
     this->gameVRBackgroundSizeSpinBox->setValue(CoreSettingsGetFloatValue(SettingsID::Game_VR_BackgroundScale, this->gameSection));
+
+    const int defaultVRMode = std::clamp(CoreSettingsGetIntValue(SettingsID::VR_FlatMode), 0, static_cast<int>(std::size(VRModes)) - 1);
+    this->gameVRModeComboBox->setItemText(0, tr("Default (%1)").arg(this->vrFlatModeComboBox->itemText(defaultVRMode)));
+    const std::string vrMode = CoreSettingsGetStringValue(SettingsID::Game_VR_Mode, this->gameSection);
+    int vrModeIndex = 0;
+    for (int i = 0; i < static_cast<int>(std::size(VRModes)); i++)
+    {
+        if (vrMode == VRModes[i])
+        {
+            vrModeIndex = i + 1;
+        }
+    }
+    this->gameVRModeComboBox->setCurrentIndex(vrModeIndex);
+
+    // the video plugin uses each camera key the game has, the VR
+    // setting for all games otherwise; show what applies
+    const bool haveCameraHeight = this->showGameSettings && CoreSettingsKeyExists(this->gameSection, "VR_CameraHeight");
+    const bool haveCameraForward = this->showGameSettings && CoreSettingsKeyExists(this->gameSection, "VR_CameraForward");
+    this->gameVRCameraGroupBox->setChecked(haveCameraHeight || haveCameraForward);
+    this->gameVRCameraHeightSpinBox->setValue(haveCameraHeight ?
+        CoreSettingsGetFloatValue(SettingsID::Game_VR_CameraHeight, this->gameSection) :
+        CoreSettingsGetFloatValue(SettingsID::VR_CameraHeight));
+    this->gameVRCameraForwardSpinBox->setValue(haveCameraForward ?
+        CoreSettingsGetFloatValue(SettingsID::Game_VR_CameraForward, this->gameSection) :
+        CoreSettingsGetFloatValue(SettingsID::VR_CameraForward));
 }
 
 void SettingsDialog::loadPluginSettings(void)
@@ -460,6 +527,11 @@ void SettingsDialog::load64DDSettings(void)
     this->americanIPLRomLineEdit->setText(QString::fromStdString(americanIPlRom));
     this->developmentIPLRomLineEdit->setText(QString::fromStdString(developmentIPLRom));
     this->diskSaveTypeComboBox->setCurrentIndex(saveDiskFormat);
+}
+
+void SettingsDialog::loadVRSettings(void)
+{
+    this->commonVRSettings(SettingsDialogAction::LoadSettings);
 }
 
 void SettingsDialog::loadHotkeySettings(void)
@@ -631,6 +703,10 @@ void SettingsDialog::loadDefaultGameVRSettings(void)
     this->gameVRUnitsPerMeterSpinBox->setValue(0.0);
     this->gameVRBackgroundModeComboBox->setCurrentIndex(0);
     this->gameVRBackgroundSizeSpinBox->setValue(1.0);
+    this->gameVRModeComboBox->setCurrentIndex(0);
+    this->gameVRCameraGroupBox->setChecked(false);
+    this->gameVRCameraHeightSpinBox->setValue(CoreSettingsGetFloatValue(SettingsID::VR_CameraHeight));
+    this->gameVRCameraForwardSpinBox->setValue(CoreSettingsGetFloatValue(SettingsID::VR_CameraForward));
 }
 
 void SettingsDialog::loadDefaultPluginSettings(void)
@@ -651,6 +727,11 @@ void SettingsDialog::loadDefault64DDSettings(void)
     this->americanIPLRomLineEdit->setText(QString::fromStdString(CoreSettingsGetDefaultStringValue(SettingsID::Core_64DD_AmericanIPL)));
     this->developmentIPLRomLineEdit->setText(QString::fromStdString(CoreSettingsGetDefaultStringValue(SettingsID::Core_64DD_DevelopmentIPL)));
     this->diskSaveTypeComboBox->setCurrentIndex(CoreSettingsGetDefaultIntValue(SettingsID::Core_64DD_SaveDiskFormat));
+}
+
+void SettingsDialog::loadDefaultVRSettings(void)
+{
+    this->commonVRSettings(SettingsDialogAction::LoadDefaultSettings);
 }
 
 void SettingsDialog::loadDefaultHotkeySettings(void)
@@ -735,6 +816,7 @@ void SettingsDialog::saveSettings(void)
     this->savePluginSettings();
     this->saveDirectorySettings();
     this->save64DDSettings();
+    this->saveVRSettings();
     this->saveHotkeySettings();
     this->saveInterfaceGeneralSettings();
     this->saveInterfaceEmulationSettings();
@@ -879,6 +961,17 @@ void SettingsDialog::saveGameVRSettings(void)
     {
         CoreSettingsSetValue(SettingsID::Game_VR_BackgroundScale, this->gameSection, static_cast<float>(backgroundScale));
     }
+
+    const int vrModeIndex = this->gameVRModeComboBox->currentIndex();
+    if (vrModeIndex > 0 && vrModeIndex <= static_cast<int>(std::size(VRModes)))
+    {
+        CoreSettingsSetValue(SettingsID::Game_VR_Mode, this->gameSection, std::string(VRModes[vrModeIndex - 1]));
+    }
+    if (this->gameVRCameraGroupBox->isChecked())
+    {
+        CoreSettingsSetValue(SettingsID::Game_VR_CameraHeight, this->gameSection, static_cast<float>(this->gameVRCameraHeightSpinBox->value()));
+        CoreSettingsSetValue(SettingsID::Game_VR_CameraForward, this->gameSection, static_cast<float>(this->gameVRCameraForwardSpinBox->value()));
+    }
 }
 
 void SettingsDialog::savePluginSettings(void)
@@ -912,6 +1005,11 @@ void SettingsDialog::save64DDSettings(void)
     CoreSettingsSetValue(SettingsID::Core_64DD_AmericanIPL, this->americanIPLRomLineEdit->text().toStdString());
     CoreSettingsSetValue(SettingsID::Core_64DD_DevelopmentIPL, this->developmentIPLRomLineEdit->text().toStdString());
     CoreSettingsSetValue(SettingsID::Core_64DD_SaveDiskFormat, this->diskSaveTypeComboBox->currentIndex());
+}
+
+void SettingsDialog::saveVRSettings(void)
+{
+    this->commonVRSettings(SettingsDialogAction::SaveSettings);
 }
 
 void SettingsDialog::saveHotkeySettings(void)
@@ -998,6 +1096,7 @@ void SettingsDialog::commonHotkeySettings(SettingsDialogAction action)
         { this->hardResetKeyButton, SettingsID::KeyBinding_HardReset },
         { this->pauseKeyButton, SettingsID::KeyBinding_Resume },
         { this->generateBitmapKeyButton, SettingsID::KeyBinding_Screenshot },
+        { this->vrRecenterKeyButton, SettingsID::KeyBinding_VRRecenter },
         { this->limitFPSKeyButton, SettingsID::KeyBinding_LimitFPS },
         { this->saveStateKeyButton, SettingsID::KeyBinding_SaveState },
         { this->saveAsKeyButton, SettingsID::KeyBinding_SaveAs },
@@ -1135,6 +1234,59 @@ void SettingsDialog::commonHotkeySettings(SettingsDialogAction action)
     }
 }
 
+void SettingsDialog::commonVRSettings(SettingsDialogAction action)
+{
+    if (action == SettingsDialogAction::SaveSettings)
+    {
+        CoreSettingsSetValue(SettingsID::VR_Enabled, this->vrEnabledCheckBox->isChecked());
+        CoreSettingsSetValue(SettingsID::VR_TrackingMode, this->vrTrackingModeComboBox->currentIndex());
+        CoreSettingsSetValue(SettingsID::VR_RenderScale, static_cast<float>(this->vrRenderScaleSpinBox->value()));
+        CoreSettingsSetValue(SettingsID::VR_RecenterOnStart, this->vrRecenterOnStartCheckBox->isChecked());
+        CoreSettingsSetValue(SettingsID::VR_FlatMode, this->vrFlatModeComboBox->currentIndex());
+        CoreSettingsSetValue(SettingsID::VR_UnitsPerMeter, static_cast<float>(this->vrUnitsPerMeterSpinBox->value()));
+        CoreSettingsSetValue(SettingsID::VR_CameraHeight, static_cast<float>(this->vrCameraHeightSpinBox->value()));
+        CoreSettingsSetValue(SettingsID::VR_CameraForward, static_cast<float>(this->vrCameraForwardSpinBox->value()));
+        CoreSettingsSetValue(SettingsID::VR_ScreenDistance, static_cast<float>(this->vrScreenDistanceSpinBox->value()));
+        CoreSettingsSetValue(SettingsID::VR_ScreenHeight, static_cast<float>(this->vrScreenHeightSpinBox->value()));
+        CoreSettingsSetValue(SettingsID::VR_ScreenStereo, this->vrScreenStereoCheckBox->isChecked());
+        CoreSettingsSetValue(SettingsID::VR_ScreenDepth, static_cast<float>(this->vrScreenDepthSpinBox->value()));
+        CoreSettingsSetValue(SettingsID::VR_ScreenConvergence, static_cast<float>(this->vrScreenConvergenceSpinBox->value()));
+        CoreSettingsSetValue(SettingsID::VR_ControllerPort, this->vrControllerPortComboBox->currentIndex());
+        CoreSettingsSetValue(SettingsID::VR_ControllerRumble, static_cast<float>(this->vrControllerRumbleSpinBox->value()) / 100.0f);
+        return;
+    }
+
+    const bool defaults = action == SettingsDialogAction::LoadDefaultSettings;
+    auto getBool = [defaults](SettingsID id)
+    {
+        return defaults ? CoreSettingsGetDefaultBoolValue(id) : CoreSettingsGetBoolValue(id);
+    };
+    auto getInt = [defaults](SettingsID id, int maximum)
+    {
+        return std::clamp(defaults ? CoreSettingsGetDefaultIntValue(id) : CoreSettingsGetIntValue(id), 0, maximum);
+    };
+    auto getFloat = [defaults](SettingsID id)
+    {
+        return defaults ? CoreSettingsGetDefaultFloatValue(id) : CoreSettingsGetFloatValue(id);
+    };
+
+    this->vrEnabledCheckBox->setChecked(getBool(SettingsID::VR_Enabled));
+    this->vrTrackingModeComboBox->setCurrentIndex(getInt(SettingsID::VR_TrackingMode, this->vrTrackingModeComboBox->count() - 1));
+    this->vrRenderScaleSpinBox->setValue(getFloat(SettingsID::VR_RenderScale));
+    this->vrRecenterOnStartCheckBox->setChecked(getBool(SettingsID::VR_RecenterOnStart));
+    this->vrFlatModeComboBox->setCurrentIndex(getInt(SettingsID::VR_FlatMode, this->vrFlatModeComboBox->count() - 1));
+    this->vrUnitsPerMeterSpinBox->setValue(getFloat(SettingsID::VR_UnitsPerMeter));
+    this->vrCameraHeightSpinBox->setValue(getFloat(SettingsID::VR_CameraHeight));
+    this->vrCameraForwardSpinBox->setValue(getFloat(SettingsID::VR_CameraForward));
+    this->vrScreenDistanceSpinBox->setValue(getFloat(SettingsID::VR_ScreenDistance));
+    this->vrScreenHeightSpinBox->setValue(getFloat(SettingsID::VR_ScreenHeight));
+    this->vrScreenStereoCheckBox->setChecked(getBool(SettingsID::VR_ScreenStereo));
+    this->vrScreenDepthSpinBox->setValue(getFloat(SettingsID::VR_ScreenDepth));
+    this->vrScreenConvergenceSpinBox->setValue(getFloat(SettingsID::VR_ScreenConvergence));
+    this->vrControllerPortComboBox->setCurrentIndex(getInt(SettingsID::VR_ControllerPort, this->vrControllerPortComboBox->count() - 1));
+    this->vrControllerRumbleSpinBox->setValue(static_cast<int>(std::lround(getFloat(SettingsID::VR_ControllerRumble) * 100.0f)));
+}
+
 void SettingsDialog::commonPluginSettings(SettingsDialogAction action)
 {
     QComboBox *comboBoxArray[] = {this->rspPluginsComboBox, this->videoPluginsComboBox, 
@@ -1224,7 +1376,7 @@ void SettingsDialog::setIconsForEmulationInfoText(void)
         this->infoIconLabel_0, this->infoIconLabel_1, this->infoIconLabel_2,
         this->infoIconLabel_3, this->infoIconLabel_4, this->infoIconLabel_5,
         this->infoIconLabel_7, this->infoIconLabel_6, this->infoIconLabel_8,
-        this->infoIconLabel_9
+        this->infoIconLabel_9, this->infoIconLabel_10
     };
 
     QIcon infoIcon = QIcon::fromTheme("information-line");
@@ -1240,7 +1392,7 @@ void SettingsDialog::hideEmulationInfoText(void)
 {
     QHBoxLayout *layouts[] = {this->emulationInfoLayout_0, this->emulationInfoLayout_1, 
                                 this->emulationInfoLayout_2, this->emulationInfoLayout_3,
-                                this->emulationInfoLayout_9};
+                                this->emulationInfoLayout_9, this->emulationInfoLayout_10};
 
     for (const auto &layout : layouts)
     {
@@ -1522,6 +1674,7 @@ void SettingsDialog::on_KeybindButton_KeybindingChanged(KeybindButton* button)
         this->hardResetKeyButton,
         this->pauseKeyButton,
         this->generateBitmapKeyButton,
+        this->vrRecenterKeyButton,
         this->limitFPSKeyButton,
         this->speedFactor25KeyButton,
         this->speedFactor50KeyButton,
