@@ -110,6 +110,12 @@ public:
 	f32 unitsPerMeter(f32 _configured);
 	BackgroundMode backgroundMode() const { return m_backgroundMode; }
 	f32 backgroundScale() const { return m_backgroundScale; }
+	// _configured: the [VR] FlatMode (0 = immersive in 3D scenes, 1 = always
+	// the screen, 2 = always immersive)
+	int flatMode(int _configured) const { return m_flatMode >= 0 ? m_flatMode : _configured; }
+	// The game camera's offset in metres (x, up, back): _configured holds the
+	// [VR] CameraHeight and CameraForward, which the game's own replace
+	void cameraOffset(const f32 _configured[3], f32 _offset[3]) const;
 
 	// The picker's text, a line each, or a notice of a setting just changed;
 	// empty when there is neither.
@@ -159,6 +165,11 @@ private:
 	BackgroundMode m_backgroundMode = BackgroundMode::Black;
 	f32 m_backgroundScale = 1.0f;
 	f32 m_unitsPerMeter = 0.0f;        // 0: the [VR] setting
+	int m_flatMode = -1;               // -1: the [VR] setting
+	bool m_haveCameraHeight = false;   // else the [VR] setting
+	bool m_haveCameraForward = false;
+	f32 m_cameraHeight = 0.0f;
+	f32 m_cameraForward = 0.0f;
 	f32 m_configuredUnitsPerMeter = 100.0f;
 	std::string m_gameSection;         // in the core config; empty: none
 	bool m_testFile = false;           // M64P_VR_RULES_DIR
