@@ -155,12 +155,24 @@ static constexpr f32 PreciseScale = 0.02f;
 
 void Stereo::_updateMatrix()
 {
-	if (m_matrixValid && std::memcmp(m_matrix, gSP.matrix.combined, sizeof(m_matrix)) == 0)
+	// The game's matrices, giving its clip position: with Y negated for
+	// vertices the microcode negates (see setNegatedY)
+	f32 combined[4][4];
+	f32 projection[4][4];
+	std::memcpy(combined, gSP.matrix.combined, sizeof(combined));
+	std::memcpy(projection, gSP.matrix.projection, sizeof(projection));
+	if (m_negatedY) {
+		for (int i = 0; i < 4; ++i) {
+			combined[i][1] = -combined[i][1];
+			projection[i][1] = -projection[i][1];
+		}
+	}
+	if (m_matrixValid && std::memcmp(m_matrix, combined, sizeof(m_matrix)) == 0)
 		return;
-	std::memcpy(m_matrix, gSP.matrix.combined, sizeof(m_matrix));
+	std::memcpy(m_matrix, combined, sizeof(m_matrix));
 	m_matrixValid = true;
 	m_eyeTransformValid = false;
-	m_orthographic = _isOrthographic(gSP.matrix.combined);
+	m_orthographic = _isOrthographic(combined);
 	m_projection = GameProjection();
 	m_read = GameProjection();
 	// Read in screen mode too: the game camera decides when to go immersive
@@ -170,18 +182,18 @@ void Stereo::_updateMatrix()
 	// Measure on the projection matrix when the combined one is modelview x
 	// projection: objects scaled in their modelview then cannot distort it.
 	// Microcodes that install a finished matrix are measured on that.
-	const f32 (*source)[4] = gSP.matrix.combined;
-	if (!_isOrthographic(gSP.matrix.projection)) {
+	const f32 (*source)[4] = combined;
+	if (!_isOrthographic(projection)) {
 		f32 product[4][4];
-		MultMatrix(gSP.matrix.projection, gSP.matrix.modelView[gSP.matrix.modelViewi], product);
+		MultMatrix(projection, gSP.matrix.modelView[gSP.matrix.modelViewi], product);
 		bool same = true;
 		for (int i = 0; i < 4 && same; ++i)
 			for (int j = 0; j < 4 && same; ++j)
-				same = std::fabs(product[i][j] - gSP.matrix.combined[i][j]) <= 1e-4f * (std::fabs(product[i][j]) + 1.0f);
+				same = std::fabs(product[i][j] - combined[i][j]) <= 1e-4f * (std::fabs(product[i][j]) + 1.0f);
 		if (same)
-			source = gSP.matrix.projection;
+			source = projection;
 	}
-	m_finishedMatrix = source == gSP.matrix.combined;
+	m_finishedMatrix = source == combined;
 
 	GameProjection & read = m_read;
 	read.valid = _analyse(source, read.sx, read.sy, read.ox, read.oy, read.k, read.A);
@@ -402,6 +414,20 @@ bool Stereo::_isInsetViewport() const
 }
 
 void Stereo::processVertices(SPVertex * _vertices, u32 _count, const SPVertex * _billboardAnchor)
+{
+	if (!m_negatedY) {
+		_processVertices(_vertices, _count, _billboardAnchor);
+		return;
+	}
+	// Placed from the game's clip position, then given back with Y as it came
+	for (u32 i = 0; i < _count; ++i)
+		_vertices[i].y = -_vertices[i].y;
+	_processVertices(_vertices, _count, _billboardAnchor);
+	for (u32 i = 0; i < _count; ++i)
+		_vertices[i].y = -_vertices[i].y;
+}
+
+void Stereo::_processVertices(SPVertex * _vertices, u32 _count, const SPVertex * _billboardAnchor)
 {
 	if (m_eye == Eye::Mono) {
 		if (m_tracking && !_isOrthographic(gSP.matrix.combined) && !_isInsetViewport())

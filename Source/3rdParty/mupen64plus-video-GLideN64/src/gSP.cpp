@@ -1642,10 +1642,15 @@ u32 gSPLoadSWVertexData(const SWVertex *orgVtx, SPVertex * spVtx, u32 vi, u32 n)
 			vtx.z = orgVtx->z;
 			++orgVtx;
 		}
+		// VR: the game's position has the Y negated below (vr::Stereo)
+		vr::Stereo & stereo = vr::Stereo::get();
+		stereo.setNegatedY(true);
 		gSPProcessVertex<VNUM>(vi, spVtx);
+		stereo.setNegatedY(false);
 		for (u32 j = 0; j < VNUM; ++j) {
 			SPVertex & vtx = spVtx[vi+j];
 			vtx.y = -vtx.y;
+			vtx.vrClip[1] = -vtx.vrClip[1];
 		}
 	}
 	return vi;

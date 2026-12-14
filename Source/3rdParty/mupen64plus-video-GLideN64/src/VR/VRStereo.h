@@ -106,6 +106,11 @@ public:
 	// _billboardAnchor: in billboard mode, the vertex (already moved) added to
 	// these afterwards; they are offsets from it, mapped as it was.
 	void processVertices(SPVertex * _vertices, u32 _count, const SPVertex * _billboardAnchor);
+	// Around processVertices of vertices whose Y the microcode negates after
+	// (software vertices, Factor 5): the game's clip position is (x, -y, z, w),
+	// the projection is read with that Y, and the vertices come back with
+	// their Y as given, for the caller to negate.
+	void setNegatedY(bool _negated) { m_negatedY = _negated; }
 
 	// A texture or fill rectangle the game drew, in N64 pixels of the color
 	// image (see the 2D rules above). Infinity, Panel: moved, the vertices are
@@ -183,6 +188,7 @@ private:
 		f32 ax, bx, ay, by;
 	};
 
+	void _processVertices(SPVertex * _vertices, u32 _count, const SPVertex * _billboardAnchor);
 	void _measure(f32 _w);
 	f32 _percentile(f32 _fraction) const;
 	void _screenVertices(SPVertex * _vertices, u32 _count, bool _orthographic, bool _linearOnly);
@@ -252,7 +258,8 @@ private:
 	bool m_finishedMatrix = false;   // the current matrix came finished (no projection of its own)
 	GameProjection m_read;           // the current matrix as read, for the counts
 
-	// The combined matrix the cached analysis belongs to.
+	bool m_negatedY = false;          // see setNegatedY
+	// The combined matrix the cached analysis belongs to (with Y negated if so).
 	f32 m_matrix[4][4] = {};
 	bool m_matrixValid = false;
 	bool m_orthographic = false;
