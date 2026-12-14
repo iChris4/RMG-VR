@@ -111,6 +111,39 @@ if (NETPLAY)
     )
 endif(NETPLAY)
 
+# the Agent Server (MCP), a C++20 library behind Agent/Frontend.hpp
+add_library(RMG-Agent STATIC
+    Agent/CallGate.cpp
+    Agent/EmuThread.cpp
+    Agent/Frontend.cpp
+    Agent/HttpServer.cpp
+    Agent/Instructions.cpp
+    Agent/LogBuffer.cpp
+    Agent/McpServer.cpp
+    Agent/Server.cpp
+    Agent/Socket.cpp
+    Agent/ToolHelpers.cpp
+    Agent/ToolRegistry.cpp
+    Agent/Tools/EmulationTools.cpp
+    Agent/Tools/LogTools.cpp
+    Agent/Tools/ScreenshotTools.cpp
+)
+set_target_properties(RMG-Agent PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    AUTOMOC OFF
+    AUTOUIC OFF
+    AUTORCC OFF
+)
+target_include_directories(RMG-Agent PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../
+    ${CMAKE_CURRENT_SOURCE_DIR}/../3rdParty/picojson
+)
+target_link_libraries(RMG-Agent PRIVATE RMG-Core Qt6::Gui)
+if (WIN32)
+    target_link_libraries(RMG-Agent PRIVATE ws2_32)
+endif(WIN32)
+
 set_source_files_properties(${IMGUI_SOURCES} PROPERTIES GENERATED TRUE)
 list(APPEND RMG_SOURCES ${IMGUI_SOURCES})
 
@@ -122,6 +155,7 @@ endif()
 
 target_link_libraries(RMG 
     RMG-Core
+    RMG-Agent
     imgui
 )
 

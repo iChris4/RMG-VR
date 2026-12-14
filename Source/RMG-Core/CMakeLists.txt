@@ -45,6 +45,7 @@ set(RMG_CORE_SOURCES
     Volume.cpp
     VidExt.cpp
     VR.cpp
+    Agent.cpp
     Video.cpp
     Error.cpp
     Core.cpp

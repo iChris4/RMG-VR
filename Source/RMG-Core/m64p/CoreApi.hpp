@@ -13,12 +13,26 @@
 #include "api/m64p_common.h"
 #include "api/m64p_frontend.h"
 
+#include <cstdint>
 #include <string>
 
 // VR, in mupen64plus-core built with OpenXR (see its m64p_vr.h);
 // optional: other cores don't have them
 typedef int        (*ptr_VR_IsEnabled)(void);
 typedef m64p_error (*ptr_VR_Recenter)(void);
+typedef int        (*ptr_VR_GetState)(void);
+
+// the core's agent functions (api/m64p_agent.h), for the Agent Server
+typedef void (*ptr_Agent_Tick)(void* context, int point);
+struct m64p_agent_counters_v1
+{
+    unsigned int size;
+    uint64_t vis;
+    uint64_t frames;
+};
+typedef m64p_error (*ptr_Agent_SetTick)(ptr_Agent_Tick tick, void* context);
+typedef m64p_error (*ptr_Agent_GetCounters)(m64p_agent_counters_v1* counters);
+typedef m64p_error (*ptr_Agent_ReadScreen)(void* pixels, int* width, int* height);
 
 namespace m64p
 {
@@ -52,6 +66,12 @@ class CoreApi
     // optional, nullptr when the core doesn't have them
     ptr_VR_IsEnabled VRIsEnabled;
     ptr_VR_Recenter VRRecenter;
+    ptr_VR_GetState VRGetState;
+
+    // optional: a core without them has no agent support
+    ptr_Agent_SetTick AgentSetTick;
+    ptr_Agent_GetCounters AgentGetCounters;
+    ptr_Agent_ReadScreen AgentReadScreen;
 
   private:
     bool hooked = false;

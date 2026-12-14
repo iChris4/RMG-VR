@@ -3887,6 +3887,77 @@
                 </widget>
                </item>
                <item>
+                <widget class="QGroupBox" name="vrAgentGroupBox">
+                 <property name="toolTip">
+                  <string>An MCP server through which an AI agent such as Claude Code drives emulation, takes screenshots and reads the log, to help you make games comfortable in VR. Only programs on this computer can connect.</string>
+                 </property>
+                 <property name="title">
+                  <string>Agent Server (MCP)</string>
+                 </property>
+                 <property name="checkable">
+                  <bool>true</bool>
+                 </property>
+                 <property name="checked">
+                  <bool>false</bool>
+                 </property>
+                 <layout class="QFormLayout" name="vrAgentFormLayout">
+                  <item row="0" column="0">
+                   <widget class="QLabel" name="vrAgentPortLabel">
+                    <property name="text">
+                     <string>Port</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="1">
+                   <widget class="QSpinBox" name="vrAgentPortSpinBox">
+                    <property name="toolTip">
+                     <string>The TCP port the server listens on, on 127.0.0.1</string>
+                    </property>
+                    <property name="minimum">
+                     <number>1024</number>
+                    </property>
+                    <property name="maximum">
+                     <number>65535</number>
+                    </property>
+                    <property name="value">
+                     <number>7364</number>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="0">
+                   <widget class="QLabel" name="vrAgentTokenLabel">
+                    <property name="text">
+                     <string>Token</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="1">
+                   <widget class="QLineEdit" name="vrAgentTokenLineEdit">
+                    <property name="toolTip">
+                     <string>When set, clients must send it in an "Authorization: Bearer" header</string>
+                    </property>
+                    <property name="placeholderText">
+                     <string>None</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="0" colspan="2">
+                   <widget class="QLabel" name="vrAgentStatusLabel">
+                    <property name="textFormat">
+                     <enum>Qt::TextFormat::PlainText</enum>
+                    </property>
+                    <property name="wordWrap">
+                     <bool>true</bool>
+                    </property>
+                    <property name="textInteractionFlags">
+                     <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
+               <item>
                 <spacer name="vrVerticalSpacer">
                  <property name="orientation">
                   <enum>Qt::Orientation::Vertical</enum>

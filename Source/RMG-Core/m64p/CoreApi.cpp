@@ -39,6 +39,10 @@ bool CoreApi::Hook(m64p_dynlib_handle handle)
 
     this->VRIsEnabled = reinterpret_cast<ptr_VR_IsEnabled>(CoreGetLibrarySymbol(handle, "VR_IsEnabled"));
     this->VRRecenter = reinterpret_cast<ptr_VR_Recenter>(CoreGetLibrarySymbol(handle, "VR_Recenter"));
+    this->VRGetState = reinterpret_cast<ptr_VR_GetState>(CoreGetLibrarySymbol(handle, "VR_GetState"));
+    this->AgentSetTick = reinterpret_cast<ptr_Agent_SetTick>(CoreGetLibrarySymbol(handle, "Agent_SetTick"));
+    this->AgentGetCounters = reinterpret_cast<ptr_Agent_GetCounters>(CoreGetLibrarySymbol(handle, "Agent_GetCounters"));
+    this->AgentReadScreen = reinterpret_cast<ptr_Agent_ReadScreen>(CoreGetLibrarySymbol(handle, "Agent_ReadScreen"));
 
     this->handle = handle;
     this->hooked = true;
@@ -60,6 +64,10 @@ bool CoreApi::Unhook(void)
     UNHOOK_FUNC(Core, ErrorMessage);
     this->VRIsEnabled = nullptr;
     this->VRRecenter = nullptr;
+    this->VRGetState = nullptr;
+    this->AgentSetTick = nullptr;
+    this->AgentGetCounters = nullptr;
+    this->AgentReadScreen = nullptr;
 
     this->handle = nullptr;
     this->hooked = false;

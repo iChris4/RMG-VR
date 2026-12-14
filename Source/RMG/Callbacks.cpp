@@ -8,6 +8,7 @@
  *  along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 #include "Callbacks.hpp"
+#include "Agent/Frontend.hpp"
 
 #include <RMG-Core/Settings.hpp>
 
@@ -99,6 +100,9 @@ void CoreCallbacks::coreDebugCallback(CoreDebugMessageType type, std::string con
         return;
     }
 
+    // the agent server's read_log gets what the log window gets
+    Agent::OnCoreDebugMessage(static_cast<int>(type), context, message);
+
     l_CallbackMessagesMutex.lock();
     l_CallbackMessages.append({type, QString::fromStdString(context), QString::fromStdString(message)});
     l_CallbackMessagesMutex.unlock();
@@ -110,6 +114,9 @@ void CoreCallbacks::coreStateCallback(CoreStateCallbackType type, int value)
     {
         return;
     }
+
+    // the agent server waits for savestate loads and saves
+    Agent::OnCoreStateChanged(static_cast<int>(type), value);
 
     emit l_CoreCallbacks->OnCoreStateCallback(type, value);
 }
