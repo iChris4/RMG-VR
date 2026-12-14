@@ -29,6 +29,7 @@
 #include "OnScreenDisplay.hpp"
 #include "Callbacks.hpp"
 #include "VidExt.hpp"
+#include "Agent/Frontend.hpp"
 
 #ifdef UPDATER
 #include <QNetworkAccessManager>
@@ -145,6 +146,37 @@ bool MainWindow::Init(QApplication* app, bool showUI, bool launchROM)
         return false;
     }
 
+    // the agent server's lifecycle tools, queued on the UI thread
+    Agent::FrontendActions agentActions;
+    agentActions.boot = [this](const std::string& path)
+    {
+        QMetaObject::invokeMethod(this, [this, path]
+        {
+            this->launchEmulationThread(QString::fromStdString(path));
+        }, Qt::QueuedConnection);
+    };
+    agentActions.stop = [this]()
+    {
+        QMetaObject::invokeMethod(this, [this]
+        {
+            this->on_Action_System_Shutdown();
+        }, Qt::QueuedConnection);
+    };
+    agentActions.quit = [this]()
+    {
+        QMetaObject::invokeMethod(this, [this]
+        {
+            this->ui_ForceClose = true;
+            this->close();
+        }, Qt::QueuedConnection);
+    };
+    agentActions.busy = [this]()
+    {
+        return this->emulationThread->isRunning();
+    };
+    Agent::SetFrontendActions(std::move(agentActions));
+    Agent::ApplyServerSettings();
+
     // add actions when there's no UI
     if (!showUI)
     {
@@ -201,6 +233,10 @@ void MainWindow::closeEvent(QCloseEvent *event)
     // store toolbar location to settings
     Qt::ToolBarArea toolbarArea = this->toolBarArea(this->toolBar);
     CoreSettingsSetValue(SettingsID::GUI_ToolbarArea, this->getToolbarSettingAreaFromArea(toolbarArea));
+
+    // no agent tool calls while RMG closes
+    Agent::ShutdownServer();
+    Agent::SetFrontendActions({});
 
     // attempt to shutdown emulation
     this->ui_NoSwitchToRomBrowser = true;
@@ -749,6 +785,12 @@ void MainWindow::launchEmulationThread(QString cartRom, QString diskRom, bool re
     {
         this->showErrorMessage("EmulationThread::run Failed", "Cannot start emulation when emulation is already running or being started");
         return;
+    }
+
+    // for the agent server's restart_game
+    if (!cartRom.isEmpty())
+    {
+        Agent::SetLastRomPath(cartRom.toStdString());
     }
 
     CoreSettingsSave();
@@ -1967,6 +2009,9 @@ void MainWindow::on_Action_Settings_Settings(void)
 
     Dialog::SettingsDialog dialog(this);
     dialog.exec();
+
+    // the agent server follows its settings
+    Agent::ApplyServerSettings();
 
     // reload UI,
     // because we need to keep Settings -> {type}

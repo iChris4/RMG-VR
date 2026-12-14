@@ -147,6 +147,11 @@ enum class SettingsID
     VR_ControllerPort,
     VR_ControllerRumble,
 
+    // Agent Server (MCP) Settings
+    Agent_Enabled,
+    Agent_Port,
+    Agent_Token,
+
     // GUI KeyBindings
     KeyBinding_RemoveDuplicates,
     KeyBinding_StartROM,

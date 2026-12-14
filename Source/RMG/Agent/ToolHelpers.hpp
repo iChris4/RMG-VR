@@ -1,0 +1,108 @@
+/*
+ * Rosalie's Mupen GUI - https://github.com/Rosalie241/RMG
+ *  Copyright (C) 2026 iChris4
+ *  Agent Server ported from DolphinXR (Copyright 2026 Dolphin Emulator Project, GPL-2.0-or-later)
+ *
+ *  This program is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License version 3.
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+#ifndef AGENT_TOOLHELPERS_HPP
+#define AGENT_TOOLHELPERS_HPP
+
+// Helpers shared by the tool groups (Tools/*.cpp).
+
+#include <chrono>
+#include <functional>
+#include <optional>
+#include <regex>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "Common.hpp"
+#include "EmuThread.hpp"
+#include "ToolRegistry.hpp"
+
+namespace Agent
+{
+using namespace std::chrono_literals;
+
+constexpr auto EMU_JOB_TIMEOUT = 5s;
+constexpr auto FRAME_STEP_TIMEOUT = 3s;
+
+// Throw ToolError with a message the agent can act on.
+// The core has the agent functions (a core without them runs, but most tools cannot work).
+void RequireAgentCore();
+// A game runs (or is paused).
+void RequireGame();
+
+bool IsGameRunning();
+bool IsPaused();
+
+struct Counters
+{
+    u64 vis = 0;
+    u64 frames = 0;
+};
+Counters GetCounters();
+
+// Polls `predicate` until it is true. False on timeout or when the server stops.
+bool WaitUntil(const std::function<bool()>& predicate, std::chrono::milliseconds timeout,
+               std::chrono::milliseconds poll = 5ms);
+// The same for a wait on the running game: it marks the call as one that runs emulation
+// (MarkCallRunsEmulation), and is also false when the call is cancelled.
+bool WaitForEmulation(const std::function<bool()>& predicate, std::chrono::milliseconds timeout,
+                      std::chrono::milliseconds poll = 2ms);
+
+// Runs `job` on the emulation thread (EmuThread) and returns its result. Throws ToolError when no
+// tick ran it in time.
+[[noreturn]] void ThrowEmuThreadTimeout(std::chrono::milliseconds timeout);
+template <typename T>
+T RunOnEmuThread(std::function<T()> job, std::chrono::milliseconds timeout = EMU_JOB_TIMEOUT,
+                 EmuThread::When when = EmuThread::When::AnyTick)
+{
+    RequireAgentCore();
+    std::optional<T> result = EmuThread::Get().Run<T>(std::move(job), timeout, when);
+    if (!result)
+    {
+        ThrowEmuThreadTimeout(timeout);
+    }
+    return std::move(*result);
+}
+
+// A case-insensitive ECMAScript regex from a tool argument; nullopt when the pattern is empty. A
+// leading "(?i)", which ECMAScript lacks, is accepted. Throws ToolError for a bad pattern.
+std::optional<std::regex> MakeToolRegex(std::string_view pattern);
+
+// Pauses and waits until emulation sits in the pause loop.
+void PauseEmulation();
+void ResumeEmulation();
+// Steps `frames` frames the video plugin draws, pausing first. Returns the frames stepped, fewer
+// when the call is cancelled; throws ToolError when a step does not finish in time.
+u32 AdvanceFrames(u32 frames, std::chrono::milliseconds per_frame_timeout = FRAME_STEP_TIMEOUT);
+
+struct RomInfo
+{
+    // from the ROM header
+    std::string name;
+    std::string game_id;
+    std::string region;
+    // from the ROM database
+    std::string good_name;
+    std::string md5;
+};
+std::optional<RomInfo> GetRomInfo();
+// For the savestate file names: the MD5, or the header's name when there is none.
+std::string GetRomKey();
+
+// The state shown to the agent after most actions: state, game, counters.
+std::string DescribeEmulationState();
+
+// PNG of top-down RGB rows, scaled down to at most `max_width` pixels wide. Throws ToolError.
+std::vector<u8> EncodePng(const std::vector<u8>& rgb, int width, int height, int max_width, int* out_width,
+                          int* out_height);
+} // namespace Agent
+
+#endif // AGENT_TOOLHELPERS_HPP

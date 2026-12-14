@@ -34,6 +34,8 @@
 #include <RMG-Core/Rom.hpp>
 #include <RMG-Core/VR.hpp>
 
+#include "Agent/Frontend.hpp"
+
 using namespace UserInterface::Dialog;
 using namespace Utilities;
 
@@ -148,7 +150,8 @@ SettingsDialog::SettingsDialog(QWidget *parent, QString file) : QDialog(parent)
         this->vrTrackingModeLabel, this->vrRenderScaleLabel, this->vrFlatModeLabel,
         this->vrUnitsPerMeterLabel, this->vrCameraHeightLabel, this->vrCameraForwardLabel,
         this->vrScreenDistanceLabel, this->vrScreenHeightLabel, this->vrScreenDepthLabel,
-        this->vrScreenConvergenceLabel, this->vrControllerPortLabel, this->vrControllerRumbleLabel
+        this->vrScreenConvergenceLabel, this->vrControllerPortLabel, this->vrControllerRumbleLabel,
+        this->vrAgentPortLabel, this->vrAgentTokenLabel
     };
     int vrLabelWidth = 0;
     for (QLabel* label : vrLabels)
@@ -1253,6 +1256,9 @@ void SettingsDialog::commonVRSettings(SettingsDialogAction action)
         CoreSettingsSetValue(SettingsID::VR_ScreenConvergence, static_cast<float>(this->vrScreenConvergenceSpinBox->value()));
         CoreSettingsSetValue(SettingsID::VR_ControllerPort, this->vrControllerPortComboBox->currentIndex());
         CoreSettingsSetValue(SettingsID::VR_ControllerRumble, static_cast<float>(this->vrControllerRumbleSpinBox->value()) / 100.0f);
+        CoreSettingsSetValue(SettingsID::Agent_Enabled, this->vrAgentGroupBox->isChecked());
+        CoreSettingsSetValue(SettingsID::Agent_Port, this->vrAgentPortSpinBox->value());
+        CoreSettingsSetValue(SettingsID::Agent_Token, this->vrAgentTokenLineEdit->text().trimmed().toStdString());
         return;
     }
 
@@ -1285,6 +1291,13 @@ void SettingsDialog::commonVRSettings(SettingsDialogAction action)
     this->vrScreenConvergenceSpinBox->setValue(getFloat(SettingsID::VR_ScreenConvergence));
     this->vrControllerPortComboBox->setCurrentIndex(getInt(SettingsID::VR_ControllerPort, this->vrControllerPortComboBox->count() - 1));
     this->vrControllerRumbleSpinBox->setValue(static_cast<int>(std::lround(getFloat(SettingsID::VR_ControllerRumble) * 100.0f)));
+
+    this->vrAgentGroupBox->setChecked(getBool(SettingsID::Agent_Enabled));
+    this->vrAgentPortSpinBox->setValue(defaults ? CoreSettingsGetDefaultIntValue(SettingsID::Agent_Port) : CoreSettingsGetIntValue(SettingsID::Agent_Port));
+    this->vrAgentTokenLineEdit->setText(QString::fromStdString(defaults ? CoreSettingsGetDefaultStringValue(SettingsID::Agent_Token) : CoreSettingsGetStringValue(SettingsID::Agent_Token)));
+    this->vrAgentStatusLabel->setText(tr("Status: %1\nFor Claude Code: claude mcp add --transport http rmg-vr http://127.0.0.1:%2/mcp")
+        .arg(QString::fromStdString(Agent::GetServerStatusText()))
+        .arg(this->vrAgentPortSpinBox->value()));
 }
 
 void SettingsDialog::commonPluginSettings(SettingsDialogAction action)

@@ -440,6 +440,16 @@ static l_Setting get_setting(SettingsID settingId)
         setting = {"VR", "ControllerRumble", 0.8f, "Vibration of the VR controllers when the game runs the rumble pak (chosen in the input plugin), 0 to 1; 0 = off"};
         break;
 
+    case SettingsID::Agent_Enabled:
+        setting = {SETTING_SECTION_GUI, "AgentServer", false};
+        break;
+    case SettingsID::Agent_Port:
+        setting = {SETTING_SECTION_GUI, "AgentServerPort", 7364};
+        break;
+    case SettingsID::Agent_Token:
+        setting = {SETTING_SECTION_GUI, "AgentServerToken", std::string("")};
+        break;
+
     case SettingsID::KeyBinding_RemoveDuplicates:
         setting = {SETTING_SECTION_KEYBIND, "RemoveDuplicates", true};
         break;
