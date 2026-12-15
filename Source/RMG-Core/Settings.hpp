@@ -504,6 +504,10 @@ enum class SettingsID
 // saves settings to file
 bool CoreSettingsSave(void);
 
+// sets a function CoreSettingsSave calls on its thread before
+// (true) and after (false) writing the file; nullptr removes it
+void CoreSettingsSetSaveHook(void (*hook)(void* context, bool before), void* context);
+
 // upgrades existing settings to new version
 bool CoreSettingsUpgrade(void);
 

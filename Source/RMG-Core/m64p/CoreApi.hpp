@@ -35,6 +35,15 @@ typedef m64p_error (*ptr_Agent_SetTick)(ptr_Agent_Tick tick, void* context);
 typedef m64p_error (*ptr_Agent_GetCounters)(m64p_agent_counters_v1* counters);
 typedef m64p_error (*ptr_Agent_ReadScreen)(void* pixels, int* width, int* height);
 typedef m64p_error (*ptr_Agent_SetPad)(int control_id, int active, uint32_t keys);
+struct m64p_agent_memory_info_v1
+{
+    unsigned int size;
+    uint32_t rdram_size;
+    uint32_t entry_point;
+};
+typedef m64p_error (*ptr_Agent_GetMemoryInfo)(m64p_agent_memory_info_v1* info);
+typedef m64p_error (*ptr_Agent_ReadMemory)(uint32_t address, void* bytes, size_t size);
+typedef m64p_error (*ptr_Agent_WriteMemory)(uint32_t address, const void* bytes, size_t size);
 struct m64p_agent_head_v1
 {
     float yaw_deg, pitch_deg, roll_deg;
@@ -120,6 +129,10 @@ class CoreApi
     ptr_Agent_GetCounters AgentGetCounters;
     ptr_Agent_ReadScreen AgentReadScreen;
     ptr_Agent_SetPad AgentSetPad;
+    // RDRAM: optional too (an older core)
+    ptr_Agent_GetMemoryInfo AgentGetMemoryInfo;
+    ptr_Agent_ReadMemory AgentReadMemory;
+    ptr_Agent_WriteMemory AgentWriteMemory;
     // VR: optional too (an older core)
     ptr_Agent_SetVRHead AgentSetVRHead;
     ptr_Agent_SetVRHands AgentSetVRHands;

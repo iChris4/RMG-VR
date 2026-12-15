@@ -11,6 +11,7 @@
 #define CORE_AGENT_HPP
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "../3rdParty/mupen64plus-video-GLideN64/src/VR/VRAgentApi.h"
@@ -46,6 +47,39 @@ bool CoreAdvanceFrame(void);
 // signed bytes from bit 16), merged after the input plugin and the
 // VR controllers; inactive removes it
 bool CoreAgentSetPad(int port, bool active, uint32_t keys);
+
+// RDRAM (the core's Agent_*Memory functions)
+
+struct CoreAgentMemoryInfo
+{
+    uint32_t rdramSize = 0;  // 4 MB, or 8 MB with the Expansion Pak
+    uint32_t entryPoint = 0; // the ROM header's boot address
+};
+
+// returns whether the core has the agent's memory functions
+bool CoreHasAgentMemory(void);
+
+// a game must run
+bool CoreAgentGetMemoryInfo(CoreAgentMemoryInfo& info);
+
+// RDRAM at a physical address in the N64's byte order (big-endian);
+// emulation thread only (from the tick). Writes invalidate the
+// recompiled code there.
+bool CoreAgentReadMemory(uint32_t address, uint8_t* bytes, size_t size);
+bool CoreAgentWriteMemory(uint32_t address, const uint8_t* bytes, size_t size);
+
+// the agent's own GameShark codes, in the core only (no cheat file, no
+// setting): the core applies an enabled one at each VI, and puts back
+// what its 80/81 codes overwrote when it is disabled. A name stays in
+// the core until the game stops; setting it again replaces its codes
+// (and enables it).
+struct CoreAgentCheatCode
+{
+    uint32_t address = 0;
+    int32_t value = 0;
+};
+bool CoreAgentSetCheat(const std::string& name, const std::vector<CoreAgentCheatCode>& codes);
+bool CoreAgentEnableCheat(const std::string& name, bool enabled);
 
 // VR (a core built with VR)
 

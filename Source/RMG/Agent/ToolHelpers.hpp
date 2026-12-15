@@ -170,6 +170,44 @@ std::string GetRomKey();
 // The state shown to the agent after most actions: state, game, counters.
 std::string DescribeEmulationState();
 
+// ---- RDRAM (MemoryTools.cpp) ----
+
+struct RdramInfo
+{
+    u32 size = 0;  // bytes: 4 or 8 MB
+    u32 entry = 0; // the ROM header's boot address
+};
+// A game runs and the core has the agent's memory functions. Throws ToolError.
+RdramInfo RequireRdram();
+// A KSEG0 (0x80000000), KSEG1 (0xA0000000) or physical address of `size` bytes in RDRAM to its
+// physical address. Throws ToolError for anything else (TLB-mapped addresses are not translated).
+u32 ToPhysical(u32 address, u32 size, const RdramInfo& rdram);
+// A word the game could use as a pointer to RDRAM (KSEG0 or KSEG1).
+bool IsRdramPointer(u32 value, const RdramInfo& rdram);
+// The "address" argument, or the end of the "path" argument ([[8033B1AC]+68]+3C); `how` (may be
+// null) gets "[[8033B1AC]+68]+3C = 80345678" for a path. Throws ToolError.
+u32 ResolveAddressOrPath(const ToolArgs& args, const RdramInfo& rdram, std::string* how);
+// Bytes of RDRAM in the N64's byte order (big-endian), read on the emulation thread.
+std::vector<u8> ReadRdram(u32 physical, u32 size);
+
+// A GameShark line such as "8033B21E 0008" (CodeTools.cpp). Throws ToolError.
+struct GameSharkCode
+{
+    u32 address = 0;
+    s32 value = 0;
+};
+GameSharkCode ParseGameSharkLine(std::string_view line);
+
+// A count of the draws of one game frame from a capture (ElementTools.cpp); nullopt outside a VR
+// session or without the video plugin's agent functions, with the reason in `why`.
+std::optional<u32> CountDrawsOfOneFrame(std::string* why);
+
+// Loads the agent savestate `label` (EmulationTools.cpp); paused, one frame is stepped. Throws
+// ToolError when it does not exist or does not load.
+void LoadAgentState(const std::string& label);
+// Whether the agent savestate `label` exists for this game.
+bool HasAgentState(const std::string& label);
+
 // PNG of top-down RGB rows, scaled down to at most `max_width` pixels wide. Throws ToolError.
 std::vector<u8> EncodePng(const std::vector<u8>& rgb, int width, int height, int max_width, int* out_width,
                           int* out_height);

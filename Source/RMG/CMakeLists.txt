@@ -120,14 +120,17 @@ add_library(RMG-Agent STATIC
     Agent/Instructions.cpp
     Agent/LogBuffer.cpp
     Agent/McpServer.cpp
+    Agent/PointerScan.cpp
     Agent/Server.cpp
     Agent/Socket.cpp
     Agent/ToolHelpers.cpp
     Agent/ToolRegistry.cpp
+    Agent/Tools/CodeTools.cpp
     Agent/Tools/ElementTools.cpp
     Agent/Tools/EmulationTools.cpp
     Agent/Tools/InputTools.cpp
     Agent/Tools/LogTools.cpp
+    Agent/Tools/MemoryTools.cpp
     Agent/Tools/ScreenshotTools.cpp
     Agent/Tools/VRTools.cpp
 )

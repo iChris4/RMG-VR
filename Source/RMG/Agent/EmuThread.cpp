@@ -52,6 +52,20 @@ void EmuThread::Uninstall()
         entry->state.store(2);
     }
     m_jobs.clear();
+    m_vi_hook.reset();
+}
+
+void EmuThread::SetViHook(std::function<void()> hook)
+{
+    std::lock_guard lock(m_mutex);
+    if (hook)
+    {
+        m_vi_hook = std::make_shared<const std::function<void()>>(std::move(hook));
+    }
+    else
+    {
+        m_vi_hook.reset();
+    }
 }
 
 std::chrono::steady_clock::time_point EmuThread::GetLastTickTime() const
@@ -76,6 +90,26 @@ void EmuThread::Tick(void* context, int point)
     if (where == Point::Paused)
     {
         thread->m_paused_ticks.fetch_add(1);
+    }
+
+    if (where == Point::AfterVI)
+    {
+        std::shared_ptr<const std::function<void()>> hook;
+        {
+            std::lock_guard lock(thread->m_mutex);
+            hook = thread->m_vi_hook;
+        }
+        if (hook)
+        {
+            try
+            {
+                (*hook)();
+            }
+            catch (...)
+            {
+                LogBuffer::Get().AddServerLine("emulation thread VI hook failed");
+            }
+        }
     }
 
     // before a present only the jobs that read the picture, after a VI the others
