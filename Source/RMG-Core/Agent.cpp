@@ -10,10 +10,12 @@
 #define CORE_INTERNAL
 #include "Agent.hpp"
 #include "Library.hpp"
+#include "Plugins.hpp"
 #include "Error.hpp"
 
 #include "m64p/Api.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -29,6 +31,50 @@ static bool set_agent_error(const char* function, m64p_error ret)
     CoreSetError(error);
     return false;
 }
+
+// the video plugin's export, looked up at each call: the plugin
+// can change between games
+template <typename T>
+static T get_gfx_function(const char* name)
+{
+    return reinterpret_cast<T>(CorePluginsGetSymbol(CorePluginType::Gfx, name));
+}
+
+static bool gfx_result(const char* function, int ret)
+{
+    if (ret >= 0)
+    {
+        return true;
+    }
+
+    std::string error = function;
+    error += " Failed: ";
+    switch (ret)
+    {
+    case VRAGENT_ERROR_INPUT:
+        error += "invalid argument";
+        break;
+    case VRAGENT_ERROR_STATE:
+        error += "no game, or no rules file";
+        break;
+    case VRAGENT_ERROR_IO:
+        error += "the rules file could not be written";
+        break;
+    default:
+        error += "error " + std::to_string(ret);
+        break;
+    }
+    CoreSetError(error);
+    return false;
+}
+
+#define GET_GFX_FUNCTION(name, var) \
+    ptr_##name var = get_gfx_function<ptr_##name>(#name); \
+    if (var == nullptr) \
+    { \
+        CoreSetError(#name " Failed: the video plugin has no VR agent functions"); \
+        return false; \
+    }
 
 //
 // Exported Functions
@@ -291,4 +337,85 @@ CORE_EXPORT bool CoreAgentReadEye(int eye, CoreAgentEyePicture& picture)
     picture.layer = info.layer;
     picture.picture = info.picture;
     return true;
+}
+
+CORE_EXPORT bool CoreHasAgentGfx(void)
+{
+    ptr_VRAgent_GetVersion getVersion = get_gfx_function<ptr_VRAgent_GetVersion>("VRAgent_GetVersion");
+    return getVersion != nullptr && getVersion() == VRAGENT_VERSION;
+}
+
+CORE_EXPORT bool CoreAgentGfxGetInfo(vragent_info& info)
+{
+    GET_GFX_FUNCTION(VRAgent_GetInfo, getInfo);
+    info = {};
+    info.size = sizeof(info);
+    return gfx_result("CoreAgentGfxGetInfo", getInfo(&info));
+}
+
+CORE_EXPORT int CoreAgentGfxCapture(uint32_t frames)
+{
+    ptr_VRAgent_Capture capture = get_gfx_function<ptr_VRAgent_Capture>("VRAgent_Capture");
+    if (capture == nullptr)
+    {
+        CoreSetError("CoreAgentGfxCapture Failed: the video plugin has no VR agent functions");
+        return -1;
+    }
+    const int ret = capture(frames);
+    return gfx_result("CoreAgentGfxCapture", ret) ? ret : -1;
+}
+
+CORE_EXPORT bool CoreAgentGfxGetDraws(uint32_t first, uint32_t count, std::vector<vragent_draw>& draws)
+{
+    GET_GFX_FUNCTION(VRAgent_GetDraws, getDraws);
+    draws.resize(count);
+    const int copied = count > 0 ? getDraws(first, draws.data(), count) : 0;
+    if (!gfx_result("CoreAgentGfxGetDraws", copied))
+    {
+        draws.clear();
+        return false;
+    }
+    draws.resize(static_cast<size_t>(copied));
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentGfxSetPreview(int mode, const std::vector<vragent_matcher>& matchers)
+{
+    GET_GFX_FUNCTION(VRAgent_SetPreview, setPreview);
+    return gfx_result("CoreAgentGfxSetPreview",
+                      setPreview(mode, matchers.data(), static_cast<uint32_t>(matchers.size())));
+}
+
+CORE_EXPORT bool CoreAgentGfxGetRules(std::vector<vragent_rule>& rules)
+{
+    GET_GFX_FUNCTION(VRAgent_GetRules, getRules);
+    const int total = getRules(nullptr, 0);
+    if (!gfx_result("CoreAgentGfxGetRules", total))
+    {
+        rules.clear();
+        return false;
+    }
+    // the same thread: nothing changes the rules between the calls
+    rules.resize(static_cast<size_t>(total));
+    const int copied = total > 0 ? getRules(rules.data(), static_cast<uint32_t>(total)) : 0;
+    rules.resize(static_cast<size_t>(std::clamp(copied, 0, total)));
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentGfxSetRule(const vragent_signature& signature, int match, int placement)
+{
+    GET_GFX_FUNCTION(VRAgent_SetRule, setRule);
+    return gfx_result("CoreAgentGfxSetRule", setRule(&signature, match, placement));
+}
+
+CORE_EXPORT bool CoreAgentGfxSaveRules(void)
+{
+    GET_GFX_FUNCTION(VRAgent_SaveRules, saveRules);
+    return gfx_result("CoreAgentGfxSaveRules", saveRules());
+}
+
+CORE_EXPORT bool CoreAgentGfxDiscardRules(void)
+{
+    GET_GFX_FUNCTION(VRAgent_DiscardRules, discardRules);
+    return gfx_result("CoreAgentGfxDiscardRules", discardRules());
 }

@@ -276,7 +276,6 @@ bool WriteValue(const VRSetting& setting, const std::string& section, const Valu
 }
 
 std::string JoinChoices(const VRSetting& setting);
-std::string ShowVRChange(bool advance, bool settings);
 
 // The agent's argument as a value of the setting. Throws ToolError.
 Value ParseValue(const VRSetting& setting, const picojson::value& json)
@@ -739,6 +738,8 @@ void RequireAgentVR()
     }
 }
 
+} // namespace
+
 CoreAgentVRInfo RequireVRSession()
 {
     RequireGame();
@@ -819,6 +820,9 @@ std::string ShowVRChange(bool advance, bool settings)
                        "yet (paused; the game may not be drawing new pictures): resume, or advance_frames.",
                        stepped);
 }
+
+namespace
+{
 
 ToolResult RecenterVR(const ToolArgs& args)
 {

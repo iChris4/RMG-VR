@@ -74,6 +74,7 @@ set(GLideN64_SOURCES
   Textures.cpp
   VI.cpp
   VR/StereoFrames.cpp
+  VR/VRAgent.cpp
   VR/VRBackground.cpp
   VR/VRElements.cpp
   VR/VRKeys.cpp

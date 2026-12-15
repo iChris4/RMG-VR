@@ -62,6 +62,10 @@ bool CorePluginsHasROMConfig(CorePluginType type);
 // used plugin of given type
 bool CorePluginsOpenROMConfig(CorePluginType type, void* parent = nullptr, std::filesystem::path file = "");
 
+// returns the address of an export of the currently used
+// plugin of given type, nullptr when it has none
+void* CorePluginsGetSymbol(CorePluginType type, const char* symbol);
+
 // attaches all used plugins
 bool CoreAttachPlugins(void);
 

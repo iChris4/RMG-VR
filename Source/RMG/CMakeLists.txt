@@ -124,6 +124,7 @@ add_library(RMG-Agent STATIC
     Agent/Socket.cpp
     Agent/ToolHelpers.cpp
     Agent/ToolRegistry.cpp
+    Agent/Tools/ElementTools.cpp
     Agent/Tools/EmulationTools.cpp
     Agent/Tools/InputTools.cpp
     Agent/Tools/LogTools.cpp

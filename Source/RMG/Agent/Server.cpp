@@ -34,6 +34,7 @@ Server::Server()
     RegisterLogTools(m_registry);
     RegisterVRTools(m_registry);
     RegisterInputTools(m_registry);
+    RegisterElementTools(m_registry);
 }
 
 Server::~Server() = default;
@@ -132,6 +133,7 @@ void Server::Stop()
     m_http.Stop();
     ClearAgentVR();
     ClearAgentInputs();
+    ClearAgentElements();
     EmuThread::Get().Uninstall();
     m_stopping.store(false);
 

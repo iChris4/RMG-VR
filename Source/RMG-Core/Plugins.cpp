@@ -511,6 +511,18 @@ CORE_EXPORT bool CorePluginsOpenROMConfig(CorePluginType type, void* parent, std
     return open_plugin_config(type, parent, true, file);
 }
 
+CORE_EXPORT void* CorePluginsGetSymbol(CorePluginType type, const char* symbol)
+{
+    m64p::PluginApi& plugin = get_plugin(type);
+
+    if (!plugin.IsHooked())
+    {
+        return nullptr;
+    }
+
+    return reinterpret_cast<void*>(CoreGetLibrarySymbol(plugin.GetHandle(), symbol));
+}
+
 CORE_EXPORT bool CoreAttachPlugins(void)
 {
     std::string error;

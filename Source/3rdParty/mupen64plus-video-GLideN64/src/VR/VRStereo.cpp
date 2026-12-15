@@ -533,7 +533,7 @@ Stereo::RectPlacement Stereo::_placeRect(RectVertex * _vertices, u32 _count, con
 		: (automatic == RectPlacement::Hidden ? Placement::Hidden : Placement::WholeView));
 	RectPlacement placement = automatic;
 	switch (Elements::get().draw(_textured ? ElementKind::TexRect : ElementKind::FillRect, overlay, m_eye == Eye::Left,
-		automaticPlacement, bounds)) {
+		automaticPlacement, bounds, _count)) {
 	case Placement::Screen: placement = RectPlacement::Panel; break;
 	case Placement::Background: placement = RectPlacement::Infinity; break;
 	case Placement::WholeView: placement = RectPlacement::Unchanged; break;
@@ -619,7 +619,7 @@ bool Stereo::placeTriangles(SPVertex * _vertices, u32 _vertexCount, const u16 * 
 	case place::WholeView: automatic = Placement::WholeView; break;
 	default: automatic = kind == ElementKind::Scene ? Placement::Scene : Placement::WholeView; break;
 	}
-	const Placement rule = Elements::get().draw(kind, _perspectiveSeen(), m_eye == Eye::Left, automatic, bounds);
+	const Placement rule = Elements::get().draw(kind, _perspectiveSeen(), m_eye == Eye::Left, automatic, bounds, _elementCount);
 	if ((rule == Placement::Background || (rule == Placement::Auto && automatic == Placement::Background)) &&
 		_pictureBackground())
 		_addBackground(bounds);

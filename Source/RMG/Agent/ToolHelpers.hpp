@@ -29,6 +29,8 @@
 #include "EmuThread.hpp"
 #include "ToolRegistry.hpp"
 
+struct CoreAgentVRInfo;
+
 namespace Agent
 {
 using namespace std::chrono_literals;
@@ -129,6 +131,12 @@ T RunOnUiThread(std::function<T()> job, std::chrono::milliseconds timeout = EMU_
 std::string DescribeVRSession();
 // A VR session shows pictures (the simulated headset or a runtime): eye screenshots work.
 bool HasVRPictures();
+// A game in a VR session (VRTools.cpp). Throws ToolError without one.
+CoreAgentVRInfo RequireVRSession();
+// After a change of what the eyes see, until the headset shows it (VRTools.cpp): running, waits for
+// such a picture; paused with `advance`, steps the frames needed. `settings`: first lets the core
+// and the video plugin read the settings again. A sentence for the tool's result.
+std::string ShowVRChange(bool advance, bool settings);
 
 // A screenshot (ScreenshotTools.cpp): eyes "auto", "desktop", "left", "right" or "both"; each
 // picture at most max_width wide. For press_input's final screenshot too.
