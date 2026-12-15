@@ -1,0 +1,1150 @@
+/*
+ * Rosalie's Mupen GUI - https://github.com/Rosalie241/RMG
+ *  Copyright (C) 2026 iChris4
+ *  Agent Server ported from DolphinXR (Copyright 2026 Dolphin Emulator Project, GPL-2.0-or-later)
+ *
+ *  This program is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License version 3.
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+// VR: the settings (the core's [VR] section and the game's VR_* keys), recentering, and the
+// agent's own head and VR controller inputs.
+
+#include "../Server.hpp"
+#include "../ToolHelpers.hpp"
+
+#include <RMG-Core/Agent.hpp>
+#include <RMG-Core/Error.hpp>
+#include <RMG-Core/Settings.hpp>
+#include <RMG-Core/VR.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <format>
+#include <map>
+#include <mutex>
+#include <set>
+#include <string_view>
+#include <vector>
+
+namespace Agent
+{
+namespace
+{
+// ------------------------------------------------------------------------------------- settings
+
+enum class Kind
+{
+    Bool,
+    Int,
+    Float,
+    String
+};
+
+enum class Applies
+{
+    Live,       // read again every second while the game runs
+    NextGame,   // when the next game starts its VR session
+};
+
+struct VRSetting
+{
+    std::string_view key; // the key the agent names; game keys are stored as VR_<key>
+    bool game;
+    SettingsID id;
+    Kind kind;
+    double min = 0.0;
+    double max = 0.0;
+    std::vector<std::string_view> choices;
+    Applies applies = Applies::Live;
+    std::string_view description;
+};
+
+const std::vector<VRSetting>& Settings()
+{
+    static const std::vector<VRSetting> settings = {
+        {"Enabled", false, SettingsID::VR_Enabled, Kind::Bool, 0, 0, {}, Applies::NextGame,
+         "Render to the headset (OpenXR) when the video plugin supports it."},
+        {"TrackingMode", false, SettingsID::VR_TrackingMode, Kind::Int, 0, 2, {}, Applies::Live,
+         "Head tracking: 0 = rotation and position (6DoF), 1 = rotation only (3DoF), 2 = none, the picture "
+         "follows the head."},
+        {"UnitsPerMeter", false, SettingsID::VR_UnitsPerMeter, Kind::Float, 0.001, 100000, {}, Applies::Live,
+         "Game units per metre in immersive 3D (world scale): larger makes the world smaller around the user."},
+        {"CameraHeight", false, SettingsID::VR_CameraHeight, Kind::Float, -10, 10, {}, Applies::Live,
+         "Raises the game camera in immersive 3D, in metres."},
+        {"CameraForward", false, SettingsID::VR_CameraForward, Kind::Float, -10, 10, {}, Applies::Live,
+         "Moves the game camera forward in immersive 3D, in metres."},
+        {"ScreenDistance", false, SettingsID::VR_ScreenDistance, Kind::Float, 0.3, 50, {}, Applies::Live,
+         "Distance of the virtual screen (2D, menus, the screen mode), in metres."},
+        {"ScreenHeight", false, SettingsID::VR_ScreenHeight, Kind::Float, 0.1, 50, {}, Applies::Live,
+         "Height of the virtual screen, in metres."},
+        {"RenderScale", false, SettingsID::VR_RenderScale, Kind::Float, 0.25, 4, {}, Applies::NextGame,
+         "Multiplier on the headset's recommended per-eye resolution."},
+        {"RecenterOnStart", false, SettingsID::VR_RecenterOnStart, Kind::Bool, 0, 0, {}, Applies::NextGame,
+         "The head pose at session start becomes home (position and forward direction)."},
+        {"ScreenStereo", false, SettingsID::VR_ScreenStereo, Kind::Bool, 0, 0, {}, Applies::Live,
+         "The game in 3D on the virtual screen (each eye rendered separately)."},
+        {"ScreenDepth", false, SettingsID::VR_ScreenDepth, Kind::Float, 0, 0.99, {}, Applies::Live,
+         "Depth on the virtual screen: parallax at infinity as a fraction of the eye distance (0 = flat)."},
+        {"ScreenConvergence", false, SettingsID::VR_ScreenConvergence, Kind::Float, 0, 1000000, {}, Applies::Live,
+         "Depth that appears on the virtual screen plane, in game units; 0 = automatic."},
+        {"FlatMode", false, SettingsID::VR_FlatMode, Kind::Int, 0, 2, {}, Applies::Live,
+         "0 = immersive 3D when the frame allows it, 1 = always on the virtual screen, 2 = never fall back to the "
+         "screen."},
+        {"ControllerPort", false, SettingsID::VR_ControllerPort, Kind::Int, 0, 4, {}, Applies::NextGame,
+         "N64 controller the VR controllers play as, 1 to 4; 0 = not used."},
+        {"ControllerRumble", false, SettingsID::VR_ControllerRumble, Kind::Float, 0, 1, {}, Applies::Live,
+         "Vibration of the VR controllers when the game runs the rumble pak, 0 to 1; 0 = off."},
+
+        {"UnitsPerMeter", true, SettingsID::Game_VR_UnitsPerMeter, Kind::Float, 0, 100000, {}, Applies::Live,
+         "This game's world scale; 0 or not set: the global UnitsPerMeter."},
+        {"BackgroundMode", true, SettingsID::Game_VR_BackgroundMode, Kind::String, 0, 0,
+         {"Black", "Fill", "Scale", "Stretch", "Sphere"}, Applies::Live,
+         "What fills the view around a 2D background: Black, Fill, Scale, Stretch or Sphere (not set: Black)."},
+        {"BackgroundScale", true, SettingsID::Game_VR_BackgroundScale, Kind::Float, 1, 8, {}, Applies::Live,
+         "Size of the background in the Fill, Stretch and Sphere modes, 1 to 8 (not set: 1)."},
+        {"Mode", true, SettingsID::Game_VR_Mode, Kind::String, 0, 0, {"Auto", "Screen", "Immersive"}, Applies::Live,
+         "This game's mode: Auto, Screen or Immersive (not set: the global FlatMode)."},
+        {"CameraHeight", true, SettingsID::Game_VR_CameraHeight, Kind::Float, -10, 10, {}, Applies::Live,
+         "This game's camera height, in metres (not set: the global CameraHeight)."},
+        {"CameraForward", true, SettingsID::Game_VR_CameraForward, Kind::Float, -10, 10, {}, Applies::Live,
+         "This game's camera forward offset, in metres (not set: the global CameraForward)."},
+    };
+    return settings;
+}
+
+std::string Lower(std::string_view text)
+{
+    std::string lower(text);
+    std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower;
+}
+
+const VRSetting* FindSetting(std::string_view key, bool game)
+{
+    std::string wanted = Lower(key);
+    if (wanted.starts_with("vr_"))
+    {
+        wanted = wanted.substr(3);
+    }
+    for (const VRSetting& setting : Settings())
+    {
+        if (setting.game == game && Lower(setting.key) == wanted)
+        {
+            return &setting;
+        }
+    }
+    return nullptr;
+}
+
+std::string StoredKey(const VRSetting& setting)
+{
+    return setting.game ? "VR_" + std::string(setting.key) : std::string(setting.key);
+}
+
+std::string ScopeName(const VRSetting& setting)
+{
+    return setting.game ? "game" : "global";
+}
+
+std::string FormatFloat(double value)
+{
+    return std::format("{:g}", std::round(value * 10000.0) / 10000.0);
+}
+
+// A setting's value as stored. UI thread.
+struct Value
+{
+    bool set = true; // game keys: present in the game's section
+    bool b = false;
+    int i = 0;
+    float f = 0.0f;
+    std::string s;
+};
+
+Value ReadValue(const VRSetting& setting, const std::string& section)
+{
+    Value value;
+    if (setting.game)
+    {
+        value.set = CoreSettingsKeyExists(section, StoredKey(setting));
+        if (!value.set)
+        {
+            return value;
+        }
+    }
+    switch (setting.kind)
+    {
+    case Kind::Bool:
+        value.b = setting.game ? CoreSettingsGetBoolValue(setting.id, section) : CoreSettingsGetBoolValue(setting.id);
+        break;
+    case Kind::Int:
+        value.i = setting.game ? CoreSettingsGetIntValue(setting.id, section) : CoreSettingsGetIntValue(setting.id);
+        break;
+    case Kind::Float:
+        value.f = setting.game ? CoreSettingsGetFloatValue(setting.id, section) : CoreSettingsGetFloatValue(setting.id);
+        break;
+    case Kind::String:
+        value.s = setting.game ? CoreSettingsGetStringValue(setting.id, section) : CoreSettingsGetStringValue(setting.id);
+        break;
+    }
+    return value;
+}
+
+Value DefaultValue(const VRSetting& setting)
+{
+    Value value;
+    switch (setting.kind)
+    {
+    case Kind::Bool:
+        value.b = CoreSettingsGetDefaultBoolValue(setting.id);
+        break;
+    case Kind::Int:
+        value.i = CoreSettingsGetDefaultIntValue(setting.id);
+        break;
+    case Kind::Float:
+        value.f = CoreSettingsGetDefaultFloatValue(setting.id);
+        break;
+    case Kind::String:
+        value.s = CoreSettingsGetDefaultStringValue(setting.id);
+        break;
+    }
+    return value;
+}
+
+std::string FormatValue(const VRSetting& setting, const Value& value)
+{
+    if (!value.set)
+    {
+        return "not set";
+    }
+    switch (setting.kind)
+    {
+    case Kind::Bool:
+        return value.b ? "true" : "false";
+    case Kind::Int:
+        return std::to_string(value.i);
+    case Kind::Float:
+        return FormatFloat(value.f);
+    case Kind::String:
+        return value.s.empty() ? "\"\"" : value.s;
+    }
+    return "";
+}
+
+picojson::value JsonValue(const VRSetting& setting, const Value& value)
+{
+    if (!value.set)
+    {
+        return picojson::value();
+    }
+    switch (setting.kind)
+    {
+    case Kind::Bool:
+        return JsonBool(value.b);
+    case Kind::Int:
+        return JsonNumber(value.i);
+    case Kind::Float:
+        return JsonNumber(std::round(static_cast<double>(value.f) * 10000.0) / 10000.0);
+    case Kind::String:
+        return JsonString(value.s);
+    }
+    return picojson::value();
+}
+
+bool WriteValue(const VRSetting& setting, const std::string& section, const Value& value)
+{
+    if (setting.game && !value.set)
+    {
+        return CoreSettingsDeleteKey(section, StoredKey(setting));
+    }
+    switch (setting.kind)
+    {
+    case Kind::Bool:
+        return setting.game ? CoreSettingsSetValue(setting.id, section, value.b) : CoreSettingsSetValue(setting.id, value.b);
+    case Kind::Int:
+        return setting.game ? CoreSettingsSetValue(setting.id, section, value.i) : CoreSettingsSetValue(setting.id, value.i);
+    case Kind::Float:
+        return setting.game ? CoreSettingsSetValue(setting.id, section, value.f) : CoreSettingsSetValue(setting.id, value.f);
+    case Kind::String:
+        return setting.game ? CoreSettingsSetValue(setting.id, section, value.s) : CoreSettingsSetValue(setting.id, value.s);
+    }
+    return false;
+}
+
+std::string JoinChoices(const VRSetting& setting);
+std::string ShowVRChange(bool advance, bool settings);
+
+// The agent's argument as a value of the setting. Throws ToolError.
+Value ParseValue(const VRSetting& setting, const picojson::value& json)
+{
+    Value value;
+    if (json.is<picojson::null>())
+    {
+        if (setting.game)
+        {
+            value.set = false;
+            return value;
+        }
+        return DefaultValue(setting);
+    }
+
+    const std::string name = std::format("{} {}", ScopeName(setting), setting.key);
+    switch (setting.kind)
+    {
+    case Kind::Bool:
+        if (json.is<bool>())
+        {
+            value.b = json.get<bool>();
+        }
+        else if (json.is<double>() && (json.get<double>() == 0.0 || json.get<double>() == 1.0))
+        {
+            value.b = json.get<double>() != 0.0;
+        }
+        else if (json.is<std::string>() && (Lower(json.get<std::string>()) == "true" ||
+                                             Lower(json.get<std::string>()) == "false"))
+        {
+            value.b = Lower(json.get<std::string>()) == "true";
+        }
+        else
+        {
+            throw ToolError(std::format("{} takes true or false.", name));
+        }
+        return value;
+    case Kind::Int:
+    case Kind::Float:
+    {
+        double number = 0.0;
+        if (json.is<double>())
+        {
+            number = json.get<double>();
+        }
+        else if (json.is<std::string>())
+        {
+            try
+            {
+                size_t used = 0;
+                number = std::stod(json.get<std::string>(), &used);
+                if (used != json.get<std::string>().size())
+                {
+                    throw std::invalid_argument("trailing text");
+                }
+            }
+            catch (const std::exception&)
+            {
+                throw ToolError(std::format("{} takes a number.", name));
+            }
+        }
+        else
+        {
+            throw ToolError(std::format("{} takes a number.", name));
+        }
+        if (!std::isfinite(number) || number < setting.min || number > setting.max)
+        {
+            throw ToolError(std::format("{} goes from {} to {}.", name, FormatFloat(setting.min), FormatFloat(setting.max)));
+        }
+        if (setting.kind == Kind::Int)
+        {
+            if (number != std::floor(number))
+            {
+                throw ToolError(std::format("{} takes a whole number.", name));
+            }
+            value.i = static_cast<int>(number);
+        }
+        else
+        {
+            value.f = static_cast<float>(number);
+        }
+        return value;
+    }
+    case Kind::String:
+    {
+        if (!json.is<std::string>())
+        {
+            throw ToolError(std::format("{} takes one of: {}.", name, JoinChoices(setting)));
+        }
+        const std::string wanted = Lower(json.get<std::string>());
+        for (std::string_view choice : setting.choices)
+        {
+            if (Lower(choice) == wanted)
+            {
+                value.s = std::string(choice);
+                return value;
+            }
+        }
+        throw ToolError(std::format("{} takes one of: {}.", name, JoinChoices(setting)));
+    }
+    }
+    return value;
+}
+
+std::string JoinChoices(const VRSetting& setting)
+{
+    std::string text;
+    for (std::string_view choice : setting.choices)
+    {
+        text += (text.empty() ? "" : ", ") + std::string(choice);
+    }
+    return text;
+}
+
+const char* AppliesText(Applies applies)
+{
+    return applies == Applies::Live ? "live" : "next game";
+}
+
+// The values the agent's changes replaced, until saved or reset: the first value seen for each.
+struct Original
+{
+    const VRSetting* setting;
+    std::string section; // game keys
+    Value value;
+};
+std::mutex s_changes_mutex;
+std::map<std::string, Original> s_changes; // by "<scope>.<key>[@section]"
+
+std::string ChangeId(const VRSetting& setting, const std::string& section)
+{
+    return std::format("{}.{}{}", ScopeName(setting), setting.key, setting.game ? "@" + section : "");
+}
+
+std::string ChangedList()
+{
+    std::lock_guard lock(s_changes_mutex);
+    std::string text;
+    for (const auto& [id, original] : s_changes)
+    {
+        text += (text.empty() ? "" : ", ") + std::format("{} {}", ScopeName(*original.setting), original.setting->key);
+    }
+    return text;
+}
+
+// The running game's section (its MD5), for game keys. Throws ToolError.
+struct GameSection
+{
+    std::string section;
+    std::string name;
+};
+
+GameSection RequireGameSection()
+{
+    RequireGame();
+    const std::optional<RomInfo> info = GetRomInfo();
+    if (!info || info->md5.empty())
+    {
+        throw ToolError("The running ROM has no MD5 to keep game settings under.");
+    }
+    return {info->md5, !info->good_name.empty() ? info->good_name : info->name};
+}
+
+std::optional<GameSection> CurrentGameSection()
+{
+    if (!IsGameRunning())
+    {
+        return std::nullopt;
+    }
+    const std::optional<RomInfo> info = GetRomInfo();
+    if (!info || info->md5.empty())
+    {
+        return std::nullopt;
+    }
+    return GameSection{info->md5, !info->good_name.empty() ? info->good_name : info->name};
+}
+
+bool ScopeIsGame(const ToolArgs& args)
+{
+    const std::string scope = Lower(args.GetString("scope", "global"));
+    if (scope != "global" && scope != "game")
+    {
+        throw ToolError("scope is global (the [VR] section, all games) or game (the running game's own keys).");
+    }
+    return scope == "game";
+}
+
+const VRSetting& RequireSetting(const ToolArgs& args)
+{
+    const bool game = ScopeIsGame(args);
+    const std::string key = args.RequireString("key");
+    if (const VRSetting* setting = FindSetting(key, game))
+    {
+        return *setting;
+    }
+    if (FindSetting(key, !game) != nullptr)
+    {
+        throw ToolError(std::format("{} is a {} setting: call with scope \"{}\".", key, game ? "global" : "game",
+                                    game ? "global" : "game"));
+    }
+    throw ToolError(std::format("No VR setting {} in the {} scope: list_vr_settings lists them.", key,
+                                game ? "game" : "global"));
+}
+
+std::string SettingLine(const VRSetting& setting, const Value& value, bool changed)
+{
+    std::string text = std::format("  {} = {}", setting.key, FormatValue(setting, value));
+    if (!setting.game)
+    {
+        text += std::format(" (default {}", FormatValue(setting, DefaultValue(setting)));
+    }
+    else
+    {
+        text += " (";
+    }
+    if (setting.kind == Kind::Int || setting.kind == Kind::Float)
+    {
+        text += std::format("{}{} to {}", setting.game ? "" : "; ", FormatFloat(setting.min), FormatFloat(setting.max));
+    }
+    else if (setting.kind == Kind::String)
+    {
+        text += std::format("{}{}", setting.game ? "" : "; ", JoinChoices(setting));
+    }
+    text += std::format("; {}){}: {}", AppliesText(setting.applies), changed ? " *" : "", setting.description);
+    return text;
+}
+
+ToolResult ListVRSettings(const ToolArgs& args)
+{
+    const std::string scope = Lower(args.GetString("scope", "all"));
+    if (scope != "all" && scope != "global" && scope != "game")
+    {
+        throw ToolError("scope is all, global or game.");
+    }
+    const std::optional<GameSection> game = CurrentGameSection();
+    std::set<std::string> changed;
+    {
+        std::lock_guard lock(s_changes_mutex);
+        for (const auto& [id, original] : s_changes)
+        {
+            changed.insert(id);
+        }
+    }
+
+    return RunOnUiThread<ToolResult>([&] {
+        std::string text = "live: applies within a second (set_vr_setting waits until the headset shows it); "
+                           "next game: when the next game starts. * changed by the agent and not saved.";
+        picojson::object structured;
+        picojson::object globals;
+        picojson::object games;
+        if (scope != "game")
+        {
+            text += "\nGlobal ([VR] section, all games):";
+            for (const VRSetting& setting : Settings())
+            {
+                if (setting.game)
+                {
+                    continue;
+                }
+                const Value value = ReadValue(setting, {});
+                text += "\n" + SettingLine(setting, value, changed.contains(ChangeId(setting, {})));
+                globals[std::string(setting.key)] = JsonValue(setting, value);
+            }
+            structured["global"] = picojson::value(globals);
+        }
+        if (scope != "global")
+        {
+            if (!game)
+            {
+                text += "\nGame settings: no game is running (they are kept per ROM, under its MD5).";
+            }
+            else
+            {
+                text += std::format("\nGame \"{}\" (section {}; set keys override the global ones for this ROM):",
+                                    game->name, game->section);
+                for (const VRSetting& setting : Settings())
+                {
+                    if (!setting.game)
+                    {
+                        continue;
+                    }
+                    const Value value = ReadValue(setting, game->section);
+                    text += "\n" + SettingLine(setting, value, changed.contains(ChangeId(setting, game->section)));
+                    games[std::string(setting.key)] = JsonValue(setting, value);
+                }
+                structured["game"] = picojson::value(games);
+                structured["game_section"] = JsonString(game->section);
+            }
+        }
+        ToolResult result = ToolResult::Text(text);
+        result.SetStructured(std::move(structured));
+        return result;
+    });
+}
+
+ToolResult GetVRSetting(const ToolArgs& args)
+{
+    const VRSetting& setting = RequireSetting(args);
+    const std::string section = setting.game ? RequireGameSection().section : std::string();
+    const bool changed = [&] {
+        std::lock_guard lock(s_changes_mutex);
+        return s_changes.contains(ChangeId(setting, section));
+    }();
+    return RunOnUiThread<ToolResult>([&] {
+        const Value value = ReadValue(setting, section);
+        ToolResult result = ToolResult::Text(std::format("{}{}", ScopeName(setting) + ":",
+                                                         SettingLine(setting, value, changed).substr(1)));
+        picojson::object structured;
+        structured["key"] = JsonString(std::string(setting.key));
+        structured["scope"] = JsonString(ScopeName(setting));
+        structured["value"] = JsonValue(setting, value);
+        result.SetStructured(std::move(structured));
+        return result;
+    });
+}
+
+ToolResult SetVRSetting(const ToolArgs& args)
+{
+    const VRSetting& setting = RequireSetting(args);
+    if (!args.Raw().contains("value"))
+    {
+        throw ToolError("value is required (null: the default, or for a game key, not set).");
+    }
+    const Value wanted = ParseValue(setting, args.Raw().at("value"));
+    const std::string section = setting.game ? RequireGameSection().section : std::string();
+    const std::string id = ChangeId(setting, section);
+
+    const std::string text = RunOnUiThread<std::string>([&] {
+        const Value before = ReadValue(setting, section);
+        if (!WriteValue(setting, section, wanted))
+        {
+            throw ToolError(std::format("The setting was not written: {}", CoreGetError()));
+        }
+        {
+            std::lock_guard lock(s_changes_mutex);
+            s_changes.try_emplace(id, Original{&setting, section, before});
+        }
+        return std::format("{} {}: {} -> {} (in memory, {}). save_vr_settings writes it to the config file; "
+                           "reset_vr_settings puts the agent's changes back.",
+                           ScopeName(setting), setting.key, FormatValue(setting, before), FormatValue(setting, wanted),
+                           setting.applies == Applies::Live ? "applies within a second while the game runs" :
+                                                              "applies when the next game starts");
+    });
+    const std::string shown =
+        setting.applies == Applies::Live ? ShowVRChange(args.GetBool("advance", true), true) : std::string();
+    return ToolResult::Text(text + shown + "\n" + DescribeEmulationState());
+}
+
+ToolResult SaveVRSettings(const ToolArgs&)
+{
+    const std::string changed = ChangedList();
+    RunOnUiThread<bool>([] {
+        if (!CoreSettingsSave())
+        {
+            throw ToolError("The config file was not written: " + CoreGetError());
+        }
+        return true;
+    });
+    {
+        std::lock_guard lock(s_changes_mutex);
+        s_changes.clear();
+    }
+    return ToolResult::Text(changed.empty() ? "Saved RMG's settings (the agent had changed none)." :
+                                              "Saved RMG's settings to the config file, with the agent's changes: " +
+                                                  changed + ".");
+}
+
+ToolResult ResetVRSettings(const ToolArgs& args)
+{
+    std::map<std::string, Original> changes;
+    {
+        std::lock_guard lock(s_changes_mutex);
+        changes = s_changes;
+    }
+    if (changes.empty())
+    {
+        return ToolResult::Text("The agent has no unsaved VR setting changes.");
+    }
+    const std::string text = RunOnUiThread<std::string>([&] {
+        std::string restored;
+        for (const auto& [id, original] : changes)
+        {
+            if (!WriteValue(*original.setting, original.section, original.value))
+            {
+                throw ToolError(std::format("{} {} was not put back: {}", ScopeName(*original.setting),
+                                            original.setting->key, CoreGetError()));
+            }
+            restored += (restored.empty() ? "" : ", ") +
+                        std::format("{} {} = {}", ScopeName(*original.setting), original.setting->key,
+                                    FormatValue(*original.setting, original.value));
+        }
+        return restored;
+    });
+    bool live = false;
+    {
+        std::lock_guard lock(s_changes_mutex);
+        for (const auto& [id, original] : changes)
+        {
+            s_changes.erase(id);
+            live = live || original.setting->applies == Applies::Live;
+        }
+    }
+    const std::string shown = live ? ShowVRChange(args.GetBool("advance", true), true) : std::string();
+    return ToolResult::Text("Put back (in memory): " + text + "." + shown);
+}
+
+// ------------------------------------------------------------------------------- session, pose
+
+const char* StateName(int state)
+{
+    switch (state)
+    {
+    case 0:
+        return "off (Play in a VR headset is off in Settings > VR)";
+    case 1:
+        return "on, but no session (no headset or OpenXR runtime, or no game started it)";
+    case 2:
+        return "session idle (headset asleep, or the app in the background)";
+    case 3:
+        return "session running, frames not shown";
+    case 4:
+        return "session visible in the headset";
+    case 5:
+        return "session focused in the headset";
+    case 6:
+        return "session lost";
+    default:
+        return "unknown";
+    }
+}
+
+const char* LayerName(int layer)
+{
+    switch (layer)
+    {
+    case 1:
+        return "projection (immersive or screen picture per eye)";
+    case 2:
+        return "screen quad, mono";
+    case 3:
+        return "screen quad, stereo";
+    default:
+        return "none";
+    }
+}
+
+std::string FormatHead(const CoreAgentHead& head)
+{
+    return std::format("yaw {:.1f}, pitch {:.1f}, roll {:.1f} deg; x {:.3f}, y {:.3f}, z {:.3f} m", head.yaw,
+                       head.pitch, head.roll, head.x, head.y, head.z);
+}
+
+void RequireAgentVR()
+{
+    RequireAgentCore();
+    if (!CoreHasAgentVR())
+    {
+        throw ToolError("This core has no agent VR functions (Agent_SetVRHead): the tool needs the core built "
+                        "with RMG-VR and VR.");
+    }
+}
+
+CoreAgentVRInfo RequireVRSession()
+{
+    RequireGame();
+    RequireAgentVR();
+    CoreAgentVRInfo info;
+    if (!CoreAgentGetVRInfo(info))
+    {
+        throw ToolError(CoreGetError());
+    }
+    if (info.state < 2 || info.state > 5)
+    {
+        throw ToolError(std::format("No VR session: {}. Turn on Settings > VR > Play in a VR headset, and start "
+                                    "the game with a headset (or the simulated one, M64P_VR_SIMULATE=1).",
+                                    StateName(info.state)));
+    }
+    return info;
+}
+
+// After a change of what the eyes see, until the headset shows it. Games draw one to three frames
+// ahead of the picture on screen, so a picture shows the change once it was drawn with views
+// located after it: frame_id 2 past the last located (one may have been in progress). Settings:
+// the core and the video plugin read them again once a second while the game runs, so first a
+// wait and, paused, one frame for them to read. Running: waits for such a picture. Paused, with
+// `advance`: steps frames until one is shown.
+std::string ShowVRChange(bool advance, bool settings)
+{
+    if (!IsGameRunning() || !HasVRPictures())
+    {
+        return "";
+    }
+    const bool paused = IsPaused();
+    if (paused && !advance)
+    {
+        return std::format(" Paused: the headset shows it after {}a few frames (often 4 to 6: the game draws "
+                           "ahead of the picture on screen).",
+                           settings ? "a second and " : "");
+    }
+    u32 stepped = 0;
+    if (settings)
+    {
+        WaitUntil([] { return false; }, 1200ms);
+        if (paused)
+        {
+            stepped += AdvanceFrames(1);
+        }
+    }
+    CoreAgentVRInfo info;
+    if (!CoreAgentGetVRInfo(info))
+    {
+        return "";
+    }
+    const u64 target = info.frameId + 2;
+    const auto shown = [&] { return CoreAgentGetVRInfo(info) && info.capturedFrameId >= target; };
+    if (!paused)
+    {
+        return WaitUntil(shown, 1500ms) ? " The headset shows it now." :
+                                          " No picture drawn with it reached the headset within 1.5 s.";
+    }
+    // the headset keeps locating views while paused: the first step's display list then takes them
+    WaitUntil([&] { return CoreAgentGetVRInfo(info) && info.frameId >= target; }, 200ms);
+    // Mario Kart 64 takes 6 steps on a real runtime, Super Mario 64 4 in the simulator
+    constexpr u32 MAX_STEPS = 12;
+    u32 steps = 0;
+    while (!shown() && steps < MAX_STEPS)
+    {
+        if (AdvanceFrames(1) == 0)
+        {
+            break;
+        }
+        steps++;
+    }
+    stepped += steps;
+    if (info.capturedFrameId >= target)
+    {
+        return std::format(" Stepped {} frame(s): the headset shows it now (paused).", stepped);
+    }
+    return std::format(" Stepped {} frame(s), and the headset does not show a picture drawn after the change "
+                       "yet (paused; the game may not be drawing new pictures): resume, or advance_frames.",
+                       stepped);
+}
+
+ToolResult RecenterVR(const ToolArgs& args)
+{
+    RequireVRSession();
+    if (!CoreVRRecenter())
+    {
+        throw ToolError(CoreGetError());
+    }
+    // the core takes the new home with the next views
+    const std::string shown = ShowVRChange(args.GetBool("advance", true), false);
+    return ToolResult::Text("Recentred: the current head pose is home (the head's position and forward "
+                            "direction), as the menu button held or the hotkey do." +
+                            shown + "\n" + DescribeEmulationState());
+}
+
+ToolResult SetVRPose(const ToolArgs& args)
+{
+    RequireVRSession();
+    CoreAgentHead head;
+    head.yaw = static_cast<float>(std::clamp(args.GetNumber("yaw_deg", 0.0), -180.0, 180.0));
+    head.pitch = static_cast<float>(std::clamp(args.GetNumber("pitch_deg", 0.0), -89.0, 89.0));
+    head.roll = static_cast<float>(std::clamp(args.GetNumber("roll_deg", 0.0), -180.0, 180.0));
+    head.x = static_cast<float>(std::clamp(args.GetNumber("x", 0.0), -10.0, 10.0));
+    head.y = static_cast<float>(std::clamp(args.GetNumber("y", 0.0), -10.0, 10.0));
+    head.z = static_cast<float>(std::clamp(args.GetNumber("z", 0.0), -10.0, 10.0));
+    if (!CoreAgentSetVRHead(&head))
+    {
+        throw ToolError(CoreGetError());
+    }
+    const std::string shown = ShowVRChange(args.GetBool("advance", true), false);
+    return ToolResult::Text(std::format("The head is the agent's: {} from home. Tell the user while it is set: "
+                                        "the headset shows this pose, not theirs, until clear_vr_pose.{}\n{}",
+                                        FormatHead(head), shown, DescribeEmulationState()));
+}
+
+ToolResult ClearVRPose(const ToolArgs& args)
+{
+    RequireAgentVR();
+    if (!CoreAgentSetVRHead(nullptr))
+    {
+        throw ToolError(CoreGetError());
+    }
+    return ToolResult::Text("The tracked head is used again." + ShowVRChange(args.GetBool("advance", true), false));
+}
+
+float Axis(const ToolArgs& args, const std::string& key, float lo)
+{
+    return static_cast<float>(std::clamp(args.GetNumber(key, 0.0), static_cast<double>(lo), 1.0));
+}
+
+ToolResult SetVRControls(const ToolArgs& args)
+{
+    const CoreAgentVRInfo info = RequireVRSession();
+    CoreAgentHands hands;
+    hands.stick[0][0] = Axis(args, "left_x", -1.0f);
+    hands.stick[0][1] = Axis(args, "left_y", -1.0f);
+    hands.stick[1][0] = Axis(args, "right_x", -1.0f);
+    hands.stick[1][1] = Axis(args, "right_y", -1.0f);
+    hands.trigger[0] = Axis(args, "left_trigger", 0.0f);
+    hands.trigger[1] = Axis(args, "right_trigger", 0.0f);
+    hands.grip[0] = Axis(args, "left_grip", 0.0f);
+    hands.grip[1] = Axis(args, "right_grip", 0.0f);
+    std::string pressed;
+    for (const std::string& button : args.GetStringArray("buttons"))
+    {
+        const std::string name = Lower(button);
+        if (name == "a")
+        {
+            hands.buttons |= 1;
+        }
+        else if (name == "b")
+        {
+            hands.buttons |= 2;
+        }
+        else if (name == "menu")
+        {
+            hands.buttons |= 4;
+        }
+        else
+        {
+            throw ToolError(std::format("Unknown VR controller button {}: a, b or menu.", button));
+        }
+        pressed += (pressed.empty() ? "" : ", ") + name;
+    }
+    if (!CoreAgentSetVRHands(&hands))
+    {
+        throw ToolError(CoreGetError());
+    }
+    std::string text = std::format(
+        "The VR controllers are the agent's until clear_vr_controls: sticks left ({}, {}) right ({}, {}), "
+        "triggers {} / {}, grips {} / {}, buttons {}.",
+        FormatFloat(hands.stick[0][0]), FormatFloat(hands.stick[0][1]), FormatFloat(hands.stick[1][0]),
+        FormatFloat(hands.stick[1][1]), FormatFloat(hands.trigger[0]), FormatFloat(hands.trigger[1]),
+        FormatFloat(hands.grip[0]), FormatFloat(hands.grip[1]), pressed.empty() ? "none" : pressed);
+    if (info.controllerPort == 0)
+    {
+        text += " The VR controllers drive no N64 controller in this session ([VR] ControllerPort was 0 when it "
+                "started): only the menu button's recenter works.";
+    }
+    else
+    {
+        text += std::format(" They play N64 controller {}.", info.controllerPort);
+    }
+    if (IsPaused())
+    {
+        text += " The game is paused: it reads them when it runs (resume or advance_frames).";
+    }
+    return ToolResult::Text(text);
+}
+
+ToolResult ClearVRControls(const ToolArgs&)
+{
+    RequireAgentVR();
+    if (!CoreAgentSetVRHands(nullptr))
+    {
+        throw ToolError(CoreGetError());
+    }
+    return ToolResult::Text("The real VR controllers are read again.");
+}
+} // namespace
+
+bool HasVRPictures()
+{
+    CoreAgentVRInfo info;
+    return CoreHasAgentVR() && CoreAgentGetVRInfo(info) && info.state >= 3 && info.state <= 5 &&
+           info.imageWidth > 0;
+}
+
+std::string DescribeVRSession()
+{
+    CoreAgentVRInfo info;
+    if (!CoreHasAgentVR() || !CoreAgentGetVRInfo(info))
+    {
+        return {};
+    }
+    std::string text = std::format("VR: {}.", StateName(info.state));
+    if (info.imageWidth == 0)
+    {
+        return text;
+    }
+    static const char* const tracking[] = {"6DoF", "3DoF (rotation only)", "none (the picture follows the head)"};
+    text += std::format(" {}, eye images {}x{}, tracking {}; {} pictures, the last in a {} layer; {} headset frames.",
+                        info.simulated ? "Simulated headset" : "OpenXR runtime", info.imageWidth, info.imageHeight,
+                        info.trackingMode >= 0 && info.trackingMode <= 2 ? tracking[info.trackingMode] : "?",
+                        info.pictures, LayerName(info.layer), info.frames);
+    if (info.headValid)
+    {
+        text += std::format("\nHead from home: {} ({}).", FormatHead(info.head),
+                            info.agentHead ? "the agent's pose, set_vr_pose" : "tracked");
+        text += std::format("\nFields of view (left, right, up, down, deg): left eye {:.0f}/{:.0f}/{:.0f}/{:.0f}, "
+                            "right eye {:.0f}/{:.0f}/{:.0f}/{:.0f}.",
+                            info.fov[0][0], info.fov[0][1], info.fov[0][2], info.fov[0][3], info.fov[1][0],
+                            info.fov[1][1], info.fov[1][2], info.fov[1][3]);
+    }
+    if (info.controllerPort > 0)
+    {
+        text += std::format("\nThe VR controllers play N64 controller {}{}.", info.controllerPort,
+                            info.agentHands ? " (the agent's inputs, set_vr_controls)" : "");
+    }
+    else
+    {
+        text += "\nThe VR controllers play no N64 controller ([VR] ControllerPort 0).";
+    }
+    if (const std::string changed = ChangedList(); !changed.empty())
+    {
+        text += "\nVR settings the agent changed and did not save: " + changed + ".";
+    }
+    return text;
+}
+
+void ClearAgentVR()
+{
+    if (CoreHasAgentVR())
+    {
+        CoreAgentSetVRHead(nullptr);
+        CoreAgentSetVRHands(nullptr);
+        CoreAgentSetEyeCapture(0);
+    }
+}
+
+namespace
+{
+picojson::object AnyValueSchema()
+{
+    picojson::array types;
+    for (const char* type : {"number", "boolean", "string", "null"})
+    {
+        types.push_back(JsonString(type));
+    }
+    picojson::object schema;
+    schema["type"] = picojson::value(types);
+    return schema;
+}
+} // namespace
+
+void RegisterVRTools(ToolRegistry& registry)
+{
+    registry.Add({.name = "list_vr_settings",
+                  .title = "List the VR settings",
+                  .description = "The VR settings with their values, defaults, ranges and when they apply: the "
+                                 "global ones ([VR] section, all games) and the running game's own (kept per ROM, "
+                                 "overriding the global ones). Settings changed by the agent and not saved are "
+                                 "marked with *.",
+                  .input_schema = Schema().String("scope", "all (default), global or game.", {"all", "global", "game"}).Build(),
+                  .read_only = true,
+                  .handler = ListVRSettings});
+
+    registry.Add({.name = "get_vr_setting",
+                  .title = "Read a VR setting",
+                  .description = "One VR setting's value (see list_vr_settings).",
+                  .input_schema = Schema()
+                                      .String("key", "The setting, e.g. UnitsPerMeter.")
+                                      .String("scope", "global (default) or game (the running game's key).",
+                                              {"global", "game"})
+                                      .Required({"key"})
+                                      .Build(),
+                  .read_only = true,
+                  .handler = GetVRSetting});
+
+    registry.Add({.name = "set_vr_setting",
+                  .title = "Change a VR setting",
+                  .description = "Changes a VR setting in memory: live settings apply within a second, and the "
+                                 "call returns once the headset shows the change (paused: it steps the few frames "
+                                 "needed, unless advance=false); the others apply when the next game starts. "
+                                 "Nothing is written to the config file until save_vr_settings, which the user "
+                                 "should agree to (RMG's own Settings dialog saves everything too when the user "
+                                 "presses OK). reset_vr_settings puts the agent's changes back. value null: the "
+                                 "default (global) or not set (game: the global value applies again).",
+                  .input_schema = Schema()
+                                      .String("key", "The setting, e.g. UnitsPerMeter (list_vr_settings).")
+                                      .Object("value", "A number, true/false, a string (BackgroundMode, Mode) or null.",
+                                              AnyValueSchema())
+                                      .String("scope", "global (default) or game (the running game's key).",
+                                              {"global", "game"})
+                                      .Boolean("advance", "When paused, step frames until the headset shows the "
+                                                          "change (default true).")
+                                      .Required({"key", "value"})
+                                      .Build(),
+                  .handler = SetVRSetting});
+
+    registry.Add({.name = "save_vr_settings",
+                  .title = "Save the VR settings",
+                  .description = "Writes RMG's settings to the config file, with the agent's VR changes. Ask the "
+                                 "user first.",
+                  .input_schema = Schema().Build(),
+                  .handler = SaveVRSettings});
+
+    registry.Add({.name = "reset_vr_settings",
+                  .title = "Undo the agent's VR setting changes",
+                  .description = "Puts back the values the agent's unsaved set_vr_setting changes replaced, and "
+                                 "waits until the headset shows them as set_vr_setting does.",
+                  .input_schema = Schema()
+                                      .Boolean("advance", "When paused, step frames until the headset shows them "
+                                                          "(default true).")
+                                      .Build(),
+                  .idempotent = true,
+                  .handler = ResetVRSettings});
+
+    registry.Add({.name = "recenter_vr",
+                  .title = "Recenter the view",
+                  .description = "Makes the current head pose home (position and forward direction), as the "
+                                 "user does by holding the menu button. With set_vr_pose set, home becomes the "
+                                 "real head's pose.",
+                  .input_schema = Schema()
+                                      .Boolean("advance", "When paused, step frames until the headset shows the "
+                                                          "new home (default true).")
+                                      .Build(),
+                  .handler = RecenterVR});
+
+    registry.Add({.name = "set_vr_pose",
+                  .title = "Place the head",
+                  .description = "Replaces the tracked head with a pose of yours, as if the user held their head "
+                                 "there, to test without wearing the headset: the game is rendered from it and "
+                                 "the pictures are submitted with it (in the headset the user sees this pose, not "
+                                 "theirs). Angles in degrees from home: positive yaw turns right, positive pitch "
+                                 "looks up, positive roll tilts the head to the left. Position in metres from home "
+                                 "(x right, y up, z back). The tracking mode still applies (3DoF ignores the "
+                                 "position). Stays until clear_vr_pose or the server stops; tell the user while it "
+                                 "is set.",
+                  .input_schema = Schema()
+                                      .Number("yaw_deg", "Degrees, -180 to 180 (default 0).")
+                                      .Number("pitch_deg", "Degrees, -89 to 89 (default 0).")
+                                      .Number("roll_deg", "Degrees, -180 to 180 (default 0).")
+                                      .Number("x", "Metres to the right (default 0).")
+                                      .Number("y", "Metres up (default 0).")
+                                      .Number("z", "Metres back; negative is forward (default 0).")
+                                      .Boolean("advance", "When paused, step frames until the headset shows it "
+                                                          "(default true).")
+                                      .Build(),
+                  .handler = SetVRPose});
+
+    registry.Add({.name = "clear_vr_pose",
+                  .title = "Give the head back",
+                  .description = "Removes the pose set by set_vr_pose: the tracked head is used again.",
+                  .input_schema =
+                      Schema()
+                          .Boolean("advance", "When paused, step frames until the headset shows it (default true).")
+                          .Build(),
+                  .idempotent = true,
+                  .handler = ClearVRPose});
+
+    registry.Add({.name = "set_vr_controls",
+                  .title = "Hold the VR controllers' inputs",
+                  .description = "Replaces the VR controllers' inputs with these, held until clear_vr_controls: "
+                                 "they go through the VR controller mapping (left stick = N64 stick, right stick = "
+                                 "C buttons or the D-pad with the right grip, A, B, left trigger = Z, left grip = "
+                                 "L, right trigger = R, menu tapped = Start, held 0.6 s = recenter). For plain N64 "
+                                 "input, press_input is simpler.",
+                  .input_schema = Schema()
+                                      .Number("left_x", "-1 to 1.")
+                                      .Number("left_y", "-1 to 1 (up positive).")
+                                      .Number("right_x", "-1 to 1.")
+                                      .Number("right_y", "-1 to 1 (up positive).")
+                                      .Number("left_trigger", "0 to 1.")
+                                      .Number("right_trigger", "0 to 1.")
+                                      .Number("left_grip", "0 to 1.")
+                                      .Number("right_grip", "0 to 1.")
+                                      .StringArray("buttons", "Held buttons.", {"a", "b", "menu"})
+                                      .Build(),
+                  .handler = SetVRControls});
+
+    registry.Add({.name = "clear_vr_controls",
+                  .title = "Give the VR controllers back",
+                  .description = "Removes the inputs set by set_vr_controls.",
+                  .input_schema = Schema().Build(),
+                  .idempotent = true,
+                  .handler = ClearVRControls});
+}
+} // namespace Agent

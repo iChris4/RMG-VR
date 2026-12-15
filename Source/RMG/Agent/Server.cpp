@@ -32,6 +32,8 @@ Server::Server()
     RegisterEmulationTools(m_registry);
     RegisterScreenshotTools(m_registry);
     RegisterLogTools(m_registry);
+    RegisterVRTools(m_registry);
+    RegisterInputTools(m_registry);
 }
 
 Server::~Server() = default;
@@ -84,6 +86,14 @@ void Server::Start(u16 port, const std::string& token)
     options.instructions = GetServerInstructions();
     options.token = token;
     options.gate = &m_call_gate;
+    // The core copies the eye pictures for screenshots only while an agent works: each call
+    // renews ten minutes of copies (one GL copy per eye and picture).
+    options.on_call = [] {
+        if (CoreHasAgentVR())
+        {
+            CoreAgentSetEyeCapture(600);
+        }
+    };
     auto mcp = std::make_shared<McpServer>(m_registry, std::move(options));
 
     std::string error;
@@ -120,6 +130,8 @@ void Server::Stop()
     m_stopping.store(true);
     m_call_gate.Cancel();
     m_http.Stop();
+    ClearAgentVR();
+    ClearAgentInputs();
     EmuThread::Get().Uninstall();
     m_stopping.store(false);
 

@@ -325,6 +325,7 @@ bool Presenter::noteColorImage(u32 _address, u32 _width, bool _mainPicture)
 	BufferRecord & record = m_records[_address];
 	record.immersive = immersive;
 	record.stereo = stereo.isShifting();
+	record.frameId = m_frame.frame_id;
 	if (immersive) {
 		record.views[0] = m_frame.view[0];
 		record.views[1] = m_frame.view[1];
@@ -568,6 +569,8 @@ void Presenter::_presentScreen(const BufferRecord * _record, const ScreenPart * 
 	m64p_vr_submit submit{};
 	submit.size = sizeof(submit);
 	submit.layer = stereo ? M64VR_LAYER_QUAD_STEREO : M64VR_LAYER_QUAD_MONO;
+	// the frame the picture was drawn in (its position is the layer's, not the views')
+	submit.frame_id = _record != nullptr ? _record->frameId : m_frame.frame_id;
 	for (u32 eye = 0; eye < 2; ++eye) {
 		submit.rect[eye].width = static_cast<int32_t>(m_info.width);
 		submit.rect[eye].height = static_cast<int32_t>(m_info.height);
@@ -621,6 +624,7 @@ void Presenter::_presentImmersive(FrameBuffer * _pBuffer, const BufferRecord & _
 	m64p_vr_submit submit{};
 	submit.size = sizeof(submit);
 	submit.layer = M64VR_LAYER_PROJECTION;
+	submit.frame_id = _record.frameId;
 	for (u32 eye = 0; eye < 2; ++eye) {
 		submit.view[eye] = _record.views[eye];
 		submit.rect[eye].width = static_cast<int32_t>(m_info.width);

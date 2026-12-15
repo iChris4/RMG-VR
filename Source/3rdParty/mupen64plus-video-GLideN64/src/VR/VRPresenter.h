@@ -84,6 +84,7 @@ private:
 		bool immersive = false;   // drawn with the eyes' own views
 		bool stereo = false;      // drawn once per eye
 		m64p_vr_view views[2];    // views the immersive picture was drawn with
+		u64 frameId = 0;          // and their frame_id
 		u32 width = 0, height = 0;  // picture size in N64 pixels
 	};
 

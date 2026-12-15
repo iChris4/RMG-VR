@@ -160,6 +160,33 @@ std::optional<std::string> HostName(std::string_view host)
   return std::string(name);
 }
 
+// A required argument may be null when its schema says so (set_vr_setting's value: null unsets).
+bool AllowsNull(const picojson::object& input_schema, const std::string& key)
+{
+  const auto properties = input_schema.find("properties");
+  if (properties == input_schema.end() || !properties->second.is<picojson::object>())
+    return false;
+  const picojson::object& all = properties->second.get<picojson::object>();
+  const auto property = all.find(key);
+  if (property == all.end() || !property->second.is<picojson::object>())
+    return false;
+  const picojson::object& schema = property->second.get<picojson::object>();
+  const auto type = schema.find("type");
+  if (type == schema.end())
+    return false;
+  if (type->second.is<std::string>())
+    return type->second.get<std::string>() == "null";
+  if (type->second.is<picojson::array>())
+  {
+    for (const picojson::value& one : type->second.get<picojson::array>())
+    {
+      if (one.is<std::string>() && one.get<std::string>() == "null")
+        return true;
+    }
+  }
+  return false;
+}
+
 // Why a tool call was not run: another one holds the gate.
 std::string BusyText(const CallGate::RunningCall& busy, const ToolRegistry& registry)
 {
@@ -391,7 +418,7 @@ HttpResponse McpServer::Handle(const HttpRequest& request) const
       for (const picojson::value& key : required->second.get<picojson::array>())
       {
         const auto it = arguments.find(key.to_str());
-        if (it == arguments.end() || it->second.is<picojson::null>())
+        if (it == arguments.end() || (it->second.is<picojson::null>() && !AllowsNull(tool->input_schema, key.to_str())))
           missing += (missing.empty() ? "" : ", ") + key.to_str();
       }
     }
@@ -429,6 +456,8 @@ HttpResponse McpServer::Handle(const HttpRequest& request) const
     {
       try
       {
+        if (m_options.on_call)
+          m_options.on_call();
         tool_result = tool->handler(ToolArgs(std::move(arguments)));
       }
       catch (const ToolError& e)

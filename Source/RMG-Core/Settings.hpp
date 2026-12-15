@@ -522,6 +522,10 @@ bool CoreSettingsDeleteSection(std::string section);
 // returns whether a key in the given section exists
 bool CoreSettingsKeyExists(std::string section, std::string key);
 
+// deletes a key of the given section (the section is
+// written again without it); true when it is not there
+bool CoreSettingsDeleteKey(std::string section, std::string key);
+
 // sets setting as int value
 bool CoreSettingsSetValue(SettingsID settingId, int value);
 // sets setting as bool value

@@ -116,6 +116,13 @@ std::string GetServerInstructions();
 void RegisterEmulationTools(ToolRegistry& registry);
 void RegisterScreenshotTools(ToolRegistry& registry);
 void RegisterLogTools(ToolRegistry& registry);
+void RegisterVRTools(ToolRegistry& registry);
+void RegisterInputTools(ToolRegistry& registry);
+
+// Drop what the agent set in the core when the server stops: its head pose and VR controller
+// inputs, the eye copies (VRTools.cpp), and its N64 controller inputs (InputTools.cpp).
+void ClearAgentVR();
+void ClearAgentInputs();
 } // namespace Agent
 
 #endif // AGENT_SERVER_HPP

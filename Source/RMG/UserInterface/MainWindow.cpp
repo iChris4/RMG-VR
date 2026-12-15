@@ -174,6 +174,10 @@ bool MainWindow::Init(QApplication* app, bool showUI, bool launchROM)
     {
         return this->emulationThread->isRunning();
     };
+    agentActions.post = [this](std::function<void()> job)
+    {
+        QMetaObject::invokeMethod(this, std::move(job), Qt::QueuedConnection);
+    };
     Agent::SetFrontendActions(std::move(agentActions));
     Agent::ApplyServerSettings();
 

@@ -14,7 +14,11 @@
 // Helpers shared by the tool groups (Tools/*.cpp).
 
 #include <chrono>
+#include <condition_variable>
+#include <exception>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <string>
@@ -71,6 +75,64 @@ T RunOnEmuThread(std::function<T()> job, std::chrono::milliseconds timeout = EMU
     }
     return std::move(*result);
 }
+
+// Queues `job` on RMG's UI thread (FrontendActions::post). Throws ToolError without a UI.
+void PostToUiThread(std::function<void()> job);
+// Runs `job` on RMG's UI thread and returns its result, or rethrows what it threw: RMG-Core's
+// settings functions are only safe there. Throws ToolError when the UI does not run it in time.
+[[noreturn]] void ThrowUiThreadTimeout(std::chrono::milliseconds timeout);
+template <typename T>
+T RunOnUiThread(std::function<T()> job, std::chrono::milliseconds timeout = EMU_JOB_TIMEOUT)
+{
+    struct State
+    {
+        std::mutex mutex;
+        std::condition_variable done;
+        bool finished = false;
+        std::optional<T> result;
+        std::exception_ptr error;
+    };
+    auto state = std::make_shared<State>();
+    PostToUiThread([state, job = std::move(job)] {
+        std::optional<T> result;
+        std::exception_ptr error;
+        try
+        {
+            result.emplace(job());
+        }
+        catch (...)
+        {
+            error = std::current_exception();
+        }
+        {
+            std::lock_guard lock(state->mutex);
+            state->result = std::move(result);
+            state->error = error;
+            state->finished = true;
+        }
+        state->done.notify_all();
+    });
+    std::unique_lock lock(state->mutex);
+    if (!state->done.wait_for(lock, timeout, [&] { return state->finished; }))
+    {
+        ThrowUiThreadTimeout(timeout);
+    }
+    if (state->error)
+    {
+        std::rethrow_exception(state->error);
+    }
+    return std::move(*state->result);
+}
+
+// The VR session in a few lines for get_status (VRTools.cpp); empty without the core's agent VR
+// functions.
+std::string DescribeVRSession();
+// A VR session shows pictures (the simulated headset or a runtime): eye screenshots work.
+bool HasVRPictures();
+
+// A screenshot (ScreenshotTools.cpp): eyes "auto", "desktop", "left", "right" or "both"; each
+// picture at most max_width wide. For press_input's final screenshot too.
+ToolResult TakeScreenshot(const std::string& eyes, int max_width, const std::string& caption);
 
 // A case-insensitive ECMAScript regex from a tool argument; nullopt when the pattern is empty. A
 // leading "(?i)", which ECMAScript lacks, is accepted. Throws ToolError for a bad pattern.
