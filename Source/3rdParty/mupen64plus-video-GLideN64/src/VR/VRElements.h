@@ -30,11 +30,16 @@
 //
 // Tests: M64P_VR_RULES_DIR=<dir> keeps the rules and the game's settings in
 // <dir>/<ROM name>.ini instead, the settings in its [Game] section.
+//
+// The frontend's agent (VRAgentApi.h) edits rules in a session: its edits
+// apply at once over the file's rules and are written only when it saves. A
+// change made with the picker drops them (the user's change wins).
 
 #include <string>
 #include <vector>
 
 #include "Types.h"
+#include "VR/VRAgentApi.h"
 
 namespace vr {
 
@@ -102,9 +107,11 @@ public:
 
 	// A draw into an immersive picture in the current walk: notes its element
 	// (left eye walk) and gives the placement its rule asks for, Auto if none.
-	// While the picker blinks the element, Hidden. _bounds: in N64 pixels of
-	// the picture (x0, y0, x1, y1), as the game drew it.
-	Placement draw(ElementKind _kind, bool _after3D, bool _leftEye, Placement _automatic, const f32 _bounds[4]);
+	// While the picker blinks the element, or the agent's preview hides it,
+	// Hidden. _bounds: in N64 pixels of the picture (x0, y0, x1, y1), as the
+	// game drew it. _vertices: how many it draws, for the agent's captures.
+	Placement draw(ElementKind _kind, bool _after3D, bool _leftEye, Placement _automatic, const f32 _bounds[4],
+		u32 _vertices);
 
 	// The game's settings. _configured: the [VR] UnitsPerMeter.
 	f32 unitsPerMeter(f32 _configured);
@@ -123,6 +130,22 @@ public:
 	bool overlayOn() const;
 	void status(std::vector<std::string> & _lines) const;
 
+	// The agent's side (VRAgentApi.h)
+	bool gameStarted() const { return !m_romName.empty(); }
+	const std::string & romName() const { return m_romName; }
+	std::string rulesPath() const { return _path(); }
+	u32 ruleCount() const { return static_cast<u32>(m_rules.size()); }
+	u32 fileRuleCount() const { return static_cast<u32>(m_fileRules.size()); }
+	u32 editCount() const { return static_cast<u32>(m_edits.size()); }
+	u32 editsDropped() const { return m_editsDropped; }
+	u32 frames() const { return m_frames; }
+	void agentRules(std::vector<vragent_rule> & _rules) const;
+	// Placement::Auto removes the signature's rule
+	void agentSetRule(const Signature & _signature, Match _match, Placement _placement);
+	// 0, VRAGENT_ERROR_STATE (no rules file) or VRAGENT_ERROR_IO
+	int agentSave();
+	void agentDiscard();
+
 private:
 	Elements() = default;
 
@@ -131,6 +154,7 @@ private:
 		Signature signature;
 		Match match = Match::TextureCombiner;
 		Placement placement = Placement::Auto;
+		bool edited = false;   // an agent edit, not saved
 	};
 	struct Entry
 	{
@@ -140,7 +164,16 @@ private:
 		f32 bounds[4] = {};
 	};
 
-	Signature _signature(ElementKind _kind, bool _after3D) const;
+	// _tile: the tile whose texture is in the signature, -1 none
+	Signature _signature(ElementKind _kind, bool _after3D, int * _tile = nullptr) const;
+	void _record(const Signature & _signature, int _tile, Placement _automatic, const Rule * _rule, bool _previewed,
+		Placement _result, const f32 _bounds[4], u32 _vertices) const;
+	// The rules in effect: the file's, with the agent's edits
+	void _applyEdits();
+	// Before a picker change: the file's rules again
+	void _dropEdits();
+	// After the picker saved: what the file has
+	void _savedByPicker();
 	const Rule * _rule(const Signature & _draw) const;
 	Rule * _exactRule(const Signature & _signature);
 	void _sortRules();
@@ -152,7 +185,7 @@ private:
 	void _setMatch();
 	void _clearRule();
 	void _load();
-	void _save() const;
+	bool _save(const std::vector<Rule> & _rules) const;
 	std::string _path() const;
 	// The game's settings (see above)
 	void _loadGame();
@@ -161,7 +194,10 @@ private:
 	void _notice(const char * _format, ...);
 
 	std::string m_romName;
-	std::vector<Rule> m_rules;         // most specific first
+	std::vector<Rule> m_rules;         // in effect, most specific first
+	std::vector<Rule> m_fileRules;     // as in the file
+	std::vector<Rule> m_edits;         // the agent's; Placement::Auto removes
+	u32 m_editsDropped = 0;
 	BackgroundMode m_backgroundMode = BackgroundMode::Black;
 	f32 m_backgroundScale = 1.0f;
 	f32 m_unitsPerMeter = 0.0f;        // 0: the [VR] setting

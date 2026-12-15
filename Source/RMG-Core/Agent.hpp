@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "../3rdParty/mupen64plus-video-GLideN64/src/VR/VRAgentApi.h"
+
 // The core's functions for the Agent Server (mupen64plus-core's
 // api/m64p_agent.h). They need no settings, so any thread may call
 // them, except where noted.
@@ -113,5 +115,41 @@ bool CoreAgentSetEyeCapture(int seconds);
 // the last copied picture of an eye (0 left, 1 right) as RGB, the bytes
 // stored in the eye image; emulation thread only (from the tick)
 bool CoreAgentReadEye(int eye, CoreAgentEyePicture& picture);
+
+// The video plugin's VR element functions (GLideN64's VR/VRAgentApi.h):
+// captures of the draws placed in the headset's pictures, previews that
+// hide some of them, and the game's element rules edited in a session
+// written to the rules file only when saved. Emulation thread only (from
+// the tick, between display lists), except CoreAgentGfxSetPreview.
+
+// returns whether the video plugin has them
+bool CoreHasAgentGfx(void);
+
+bool CoreAgentGfxGetInfo(vragent_info& info);
+
+// records the draws of the next `frames` game frames (1 to 60) from
+// the start of the next one; 0 cancels. returns the capture's id, -1
+// on failure
+int CoreAgentGfxCapture(uint32_t frames);
+
+// up to `count` draws of the last capture from `first`
+bool CoreAgentGfxGetDraws(uint32_t first, uint32_t count, std::vector<vragent_draw>& draws);
+
+// mode 0 off, 1 skip (hide the selected draws), 2 isolate (hide the
+// others); a draw is selected when any matcher matches it. any thread
+bool CoreAgentGfxSetPreview(int mode, const std::vector<vragent_matcher>& matchers);
+
+// the rules in effect, then the file's rules the session removes
+bool CoreAgentGfxGetRules(std::vector<vragent_rule>& rules);
+
+// the rule for exactly this signature (placement VRAGENT_PLACE_AUTO
+// removes it), in the session
+bool CoreAgentGfxSetRule(const vragent_signature& signature, int match, int placement);
+
+// writes the rules in effect to the game's rules file
+bool CoreAgentGfxSaveRules(void);
+
+// drops the session's edits
+bool CoreAgentGfxDiscardRules(void);
 
 #endif // CORE_AGENT_HPP

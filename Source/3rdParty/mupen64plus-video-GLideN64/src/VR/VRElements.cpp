@@ -13,9 +13,11 @@
 
 #include "Combiner.h"
 #include "gDP.h"
+#include "gSP.h"
 #include "Log.h"
 #include "Textures.h"
 #include "Graphics/CombinerProgram.h"
+#include "VR/VRAgent.h"
 #include "VR/VRCoreApi.h"
 #include "VR/VRKeys.h"
 
@@ -229,6 +231,10 @@ void Elements::startGame(const char * _romName)
 
 	m_romName = name;
 	m_rules.clear();
+	m_fileRules.clear();
+	m_edits.clear();
+	m_editsDropped = 0;
+	Agent::get().reset();
 	m_backgroundMode = BackgroundMode::Black;
 	m_backgroundScale = 1.0f;
 	m_unitsPerMeter = 0.0f;
@@ -348,19 +354,20 @@ void Elements::_load()
 		}
 	}
 	_sortRules();
+	m_fileRules = m_rules;
 }
 
-void Elements::_save() const
+bool Elements::_save(const std::vector<Rule> & _rules) const
 {
 	const std::string path = _path();
 	if (path.empty())
-		return;
+		return false;
 	std::error_code error;
 	std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
 	std::ofstream file(path, std::ios::trunc);
 	if (!file.is_open()) {
 		LOG(LOG_WARNING, "VR: cannot write %s", path.c_str());
-		return;
+		return false;
 	}
 	char text[256];
 	file << "# GLideN64 VR element rules for " << m_romName << ", written by the element picker\n";
@@ -382,12 +389,14 @@ void Elements::_save() const
 	}
 	file << "[Elements]\n";
 	file << "# kind after3D texture combiner match placement\n";
-	for (const Rule & rule : m_rules) {
+	for (const Rule & rule : _rules) {
 		std::snprintf(text, sizeof(text), "%s %d %016" PRIX64 " %016" PRIX64 " %s %s\n", _kindName(rule.signature.kind),
 			rule.signature.after3D ? 1 : 0, rule.signature.texture, rule.signature.combiner,
 			_matchName(rule.match), _placementName(rule.placement));
 		file << text;
 	}
+	file.close();
+	return !file.fail();
 }
 
 // ------------------------------------------------------- game settings
@@ -433,7 +442,7 @@ void Elements::_loadGame()
 void Elements::_saveGame()
 {
 	if (m_testFile) {
-		_save();
+		_save(m_fileRules);   // not the agent's unsaved edits
 		return;
 	}
 	const CoreApi & api = coreApi();
@@ -522,11 +531,13 @@ void Elements::cameraOffset(const f32 _configured[3], f32 _offset[3]) const
 
 // ---------------------------------------------------------------- draws
 
-Signature Elements::_signature(ElementKind _kind, bool _after3D) const
+Signature Elements::_signature(ElementKind _kind, bool _after3D, int * _tile) const
 {
 	Signature signature;
 	signature.kind = _kind;
 	signature.after3D = _after3D;
+	if (_tile != nullptr)
+		*_tile = -1;
 	if (gDP.otherMode.cycleType == G_CYC_FILL) {
 		signature.combiner = FillColorMark | gDP.fillColor.color;
 		return signature;
@@ -543,14 +554,18 @@ Signature Elements::_signature(ElementKind _kind, bool _after3D) const
 		signature.texture = texture->frameBufferTexture != CachedTexture::fbNone
 			? FrameBufferMark | (static_cast<u64>(texture->width) << 16) | texture->height
 			: texture->crc;
+		if (_tile != nullptr)
+			*_tile = static_cast<int>(t);
 		break;
 	}
 	return signature;
 }
 
-Placement Elements::draw(ElementKind _kind, bool _after3D, bool _leftEye, Placement _automatic, const f32 _bounds[4])
+Placement Elements::draw(ElementKind _kind, bool _after3D, bool _leftEye, Placement _automatic, const f32 _bounds[4],
+	u32 _vertices)
 {
-	const Signature signature = _signature(_kind, _after3D);
+	int tile = -1;
+	const Signature signature = _signature(_kind, _after3D, &tile);
 
 	if (_leftEye) {
 		Entry * entry = nullptr;
@@ -579,26 +594,75 @@ Placement Elements::draw(ElementKind _kind, bool _after3D, bool _leftEye, Placem
 		}
 	}
 
+	const Rule * rule = _rule(signature);
+	Placement result = rule != nullptr ? rule->placement : Placement::Auto;
+	const bool previewed = Agent::get().previewHides(signature);
+	if (previewed)
+		result = Placement::Hidden;
+	if (_leftEye && Agent::get().recording())
+		_record(signature, tile, _automatic, rule, previewed, result, _bounds, _vertices);
+
 	// The picked element blinks, with all the draws its rule would match
 	if (m_picker && m_haveSelection && m_blinkOff) {
-		const Rule * rule = nullptr;
+		const Rule * picked = nullptr;
 		for (const Rule & r : m_rules) {
 			if (r.signature == m_selected) {
-				rule = &r;
+				picked = &r;
 				break;
 			}
 		}
-		if (m_selected.matches(signature, rule != nullptr ? rule->match : m_match))
-			return Placement::Hidden;
+		if (m_selected.matches(signature, picked != nullptr ? picked->match : m_match))
+			result = Placement::Hidden;
 	}
+	return result;
+}
 
-	const Rule * rule = _rule(signature);
-	return rule != nullptr ? rule->placement : Placement::Auto;
+void Elements::_record(const Signature & _signature, int _tile, Placement _automatic, const Rule * _rule, bool _previewed,
+	Placement _result, const f32 _bounds[4], u32 _vertices) const
+{
+	vragent_draw draw{};
+	draw.signature.kind = static_cast<int32_t>(_signature.kind);
+	draw.signature.after_3d = _signature.after3D ? 1 : 0;
+	draw.signature.texture = _signature.texture;
+	draw.signature.combiner = _signature.combiner;
+	draw.automatic = static_cast<int32_t>(_automatic);
+	draw.rule = _rule != nullptr ? static_cast<int32_t>(_rule->placement) : VRAGENT_PLACE_AUTO;
+	draw.rule_match = _rule != nullptr ? static_cast<int32_t>(_rule->match) : -1;
+	draw.rule_session = _rule != nullptr && _rule->edited ? 1 : 0;
+	draw.previewed = _previewed ? 1 : 0;
+	draw.placement = static_cast<int32_t>(_result == Placement::Auto ? _automatic : _result);
+	for (u32 i = 0; i < 4; ++i)
+		draw.bounds[i] = _bounds[i];
+	draw.viewport[0] = gSP.viewport.x;
+	draw.viewport[1] = gSP.viewport.y;
+	draw.viewport[2] = gSP.viewport.width;
+	draw.viewport[3] = gSP.viewport.height;
+	draw.vertices = _vertices;
+	draw.color_image = gDP.colorImage.address;
+	draw.color_width = gDP.colorImage.width;
+	draw.cycle_type = gDP.otherMode.cycleType;
+	draw.mux = gDP.combine.mux;
+	draw.other_mode_h = gDP.otherMode.h;
+	draw.other_mode_l = gDP.otherMode.l;
+	draw.fill_color = gDP.fillColor.color;
+	draw.tex_tile = _tile;
+	const CachedTexture * texture = _tile >= 0 ? textureCache().current[_tile] : nullptr;
+	if (texture != nullptr) {
+		draw.tex_address = texture->address;
+		draw.tex_width = texture->width;
+		draw.tex_height = texture->height;
+		draw.tex_format = texture->format;
+		draw.tex_bits = texture->size;
+		draw.tex_palette = texture->palette;
+		draw.tex_frame_buffer = texture->frameBufferTexture != CachedTexture::fbNone ? 1 : 0;
+	}
+	Agent::get().record(draw);
 }
 
 void Elements::endFrame()
 {
 	++m_frames;
+	Agent::get().frameStarted();
 	if (!m_frame.empty()) {
 		m_last.swap(m_frame);
 		m_frame.clear();
@@ -654,6 +718,7 @@ void Elements::_setPlacement(int _step)
 {
 	if (!m_haveSelection)
 		return;
+	_dropEdits();
 	Rule * rule = _exactRule(m_selected);
 	int index = 0;
 	if (rule != nullptr) {
@@ -677,18 +742,21 @@ void Elements::_setPlacement(int _step)
 	}
 	rule->placement = placement;
 	_sortRules();
-	_save();
+	_save(m_rules);
+	_savedByPicker();
 }
 
 void Elements::_setMatch()
 {
 	m_match = static_cast<Match>((static_cast<u32>(m_match) + 1) % static_cast<u32>(Match::Count));
-	if (!m_haveSelection)
+	if (!m_haveSelection || _exactRule(m_selected) == nullptr)
 		return;
+	_dropEdits();
 	if (Rule * rule = _exactRule(m_selected)) {
 		rule->match = m_match;
 		_sortRules();
-		_save();
+		_save(m_rules);
+		_savedByPicker();
 	}
 }
 
@@ -696,11 +764,131 @@ void Elements::_clearRule()
 {
 	if (!m_haveSelection)
 		return;
+	_dropEdits();
 	const size_t before = m_rules.size();
 	m_rules.erase(std::remove_if(m_rules.begin(), m_rules.end(),
 		[this](const Rule & _rule) { return _rule.signature == m_selected; }), m_rules.end());
-	if (m_rules.size() != before)
-		_save();
+	if (m_rules.size() != before) {
+		_save(m_rules);
+		_savedByPicker();
+	}
+}
+
+// ------------------------------------------------------- agent session
+
+void Elements::_applyEdits()
+{
+	m_rules = m_fileRules;
+	for (const Rule & edit : m_edits) {
+		auto rule = std::find_if(m_rules.begin(), m_rules.end(),
+			[&edit](const Rule & _rule) { return _rule.signature == edit.signature; });
+		if (edit.placement == Placement::Auto) {
+			if (rule != m_rules.end())
+				m_rules.erase(rule);
+			continue;
+		}
+		if (rule == m_rules.end()) {
+			m_rules.push_back(edit);
+			rule = m_rules.end() - 1;
+		}
+		rule->match = edit.match;
+		rule->placement = edit.placement;
+		rule->edited = true;
+	}
+	_sortRules();
+}
+
+void Elements::_dropEdits()
+{
+	if (m_edits.empty())
+		return;
+	m_edits.clear();
+	m_rules = m_fileRules;
+	++m_editsDropped;
+	LOG(LOG_MINIMAL, "VR: element picker change: the agent's unsaved rule edits are dropped");
+}
+
+void Elements::_savedByPicker()
+{
+	m_fileRules = m_rules;
+}
+
+void Elements::agentRules(std::vector<vragent_rule> & _rules) const
+{
+	_rules.clear();
+	auto add = [&_rules](const Rule & _rule, Placement _placement, int _origin) {
+		vragent_rule rule{};
+		rule.signature.kind = static_cast<int32_t>(_rule.signature.kind);
+		rule.signature.after_3d = _rule.signature.after3D ? 1 : 0;
+		rule.signature.texture = _rule.signature.texture;
+		rule.signature.combiner = _rule.signature.combiner;
+		rule.match = static_cast<int32_t>(_rule.match);
+		rule.placement = static_cast<int32_t>(_placement);
+		rule.origin = _origin;
+		_rules.push_back(rule);
+	};
+	for (const Rule & rule : m_rules)
+		add(rule, rule.placement, rule.edited ? 1 : 0);
+	for (const Rule & edit : m_edits) {
+		if (edit.placement != Placement::Auto)
+			continue;
+		for (const Rule & file : m_fileRules) {
+			if (file.signature == edit.signature)
+				add(file, Placement::Auto, 2);
+		}
+	}
+}
+
+void Elements::agentSetRule(const Signature & _signature, Match _match, Placement _placement)
+{
+	const Rule * file = nullptr;
+	for (const Rule & rule : m_fileRules) {
+		if (rule.signature == _signature)
+			file = &rule;
+	}
+	// An edit that gives the file's rule back is none
+	const bool asFile = _placement == Placement::Auto ? file == nullptr
+		: file != nullptr && file->match == _match && file->placement == _placement;
+	auto edit = std::find_if(m_edits.begin(), m_edits.end(),
+		[&_signature](const Rule & _rule) { return _rule.signature == _signature; });
+	if (asFile) {
+		if (edit != m_edits.end())
+			m_edits.erase(edit);
+	} else if (edit != m_edits.end()) {
+		edit->match = _match;
+		edit->placement = _placement;
+	} else {
+		Rule added;
+		added.signature = _signature;
+		added.match = _match;
+		added.placement = _placement;
+		added.edited = true;
+		m_edits.push_back(added);
+	}
+	_applyEdits();
+}
+
+int Elements::agentSave()
+{
+	if (_path().empty())
+		return VRAGENT_ERROR_STATE;
+	std::vector<Rule> rules = m_rules;
+	for (Rule & rule : m_rules)
+		rule.edited = false;
+	if (!_save(m_rules)) {
+		m_rules.swap(rules);
+		return VRAGENT_ERROR_IO;
+	}
+	m_fileRules = m_rules;
+	m_edits.clear();
+	LOG(LOG_MINIMAL, "VR: the agent saved %u element rules for %s", static_cast<u32>(m_rules.size()), m_romName.c_str());
+	return 0;
+}
+
+void Elements::agentDiscard()
+{
+	m_edits.clear();
+	m_rules = m_fileRules;
 }
 
 void Elements::pollKeys()
