@@ -44,6 +44,87 @@ struct m64p_agent_memory_info_v1
 typedef m64p_error (*ptr_Agent_GetMemoryInfo)(m64p_agent_memory_info_v1* info);
 typedef m64p_error (*ptr_Agent_ReadMemory)(uint32_t address, void* bytes, size_t size);
 typedef m64p_error (*ptr_Agent_WriteMemory)(uint32_t address, const void* bytes, size_t size);
+typedef int (*ptr_Agent_GetCpuEmulator)(void);
+typedef m64p_error (*ptr_Agent_SetCpuEmulator)(int emulator);
+typedef m64p_error (*ptr_Agent_VirtualToPhysical)(uint32_t vaddr, uint32_t* paddr);
+typedef m64p_error (*ptr_Agent_ReadVirtual)(uint32_t vaddr, void* bytes, size_t size);
+struct m64p_agent_breakpoint_v1
+{
+    unsigned int size;
+    int id;
+    uint32_t flags;
+    uint32_t address;
+    uint32_t end_address;
+    int cond;
+    int cond_reg;
+    uint32_t cond_value;
+    int enabled;
+    int agent;
+    uint64_t hits;
+};
+struct m64p_agent_hit_v1
+{
+    uint64_t number;
+    int id;
+    uint32_t kind;
+    uint32_t pc;
+    uint32_t ra, sp;
+    uint32_t a[4];
+    uint32_t v0;
+    uint32_t f0;
+    uint32_t address;
+    uint32_t value;
+    uint32_t access_size;
+    uint64_t vi;
+};
+struct m64p_agent_debug_state_v1
+{
+    unsigned int size;
+    int enabled;
+    int active;
+    int stopped;
+    uint64_t stops;
+    int id;
+    uint32_t kind;
+    uint32_t pc;
+    int delay_slot;
+    uint32_t address;
+    uint32_t value;
+    uint32_t access_size;
+    uint64_t hits;
+    int profiling;
+};
+struct m64p_agent_registers_v1
+{
+    unsigned int size;
+    uint32_t pc;
+    int delay_slot;
+    uint64_t gpr[32];
+    uint64_t hi, lo;
+    uint32_t cp0[32];
+    uint32_t fpr_single[32];
+    uint64_t fpr_double[32];
+    uint32_t fcr31;
+};
+struct m64p_agent_call_v1
+{
+    uint32_t target;
+    uint32_t site;
+    uint64_t count;
+};
+typedef m64p_error (*ptr_Agent_DebugEnable)(int enable);
+typedef m64p_error (*ptr_Agent_DebugAddBreakpoint)(m64p_agent_breakpoint_v1* bp);
+typedef m64p_error (*ptr_Agent_DebugRemoveBreakpoint)(int id);
+typedef m64p_error (*ptr_Agent_DebugListBreakpoints)(m64p_agent_breakpoint_v1* list, unsigned int max, unsigned int* count);
+typedef m64p_error (*ptr_Agent_DebugReadHits)(uint64_t first, m64p_agent_hit_v1* hits, unsigned int max, unsigned int* count);
+typedef m64p_error (*ptr_Agent_DebugGetState)(m64p_agent_debug_state_v1* state);
+typedef m64p_error (*ptr_Agent_DebugContinue)(int steps);
+typedef m64p_error (*ptr_Agent_DebugBreak)(void);
+typedef m64p_error (*ptr_Agent_DebugGetRegisters)(m64p_agent_registers_v1* regs);
+typedef m64p_error (*ptr_Agent_DebugSetRegister)(int reg, uint64_t value);
+typedef m64p_error (*ptr_Agent_DebugProfile)(int on);
+typedef m64p_error (*ptr_Agent_DebugReadProfile)(m64p_agent_call_v1* calls, unsigned int max, unsigned int* count, uint64_t* lost);
+typedef m64p_error (*ptr_Agent_DebugDisassemble)(uint32_t instruction, uint32_t pc, char* text, size_t size);
 struct m64p_agent_head_v1
 {
     float yaw_deg, pitch_deg, roll_deg;
@@ -133,6 +214,25 @@ class CoreApi
     ptr_Agent_GetMemoryInfo AgentGetMemoryInfo;
     ptr_Agent_ReadMemory AgentReadMemory;
     ptr_Agent_WriteMemory AgentWriteMemory;
+    // CPU emulator: optional too
+    ptr_Agent_GetCpuEmulator AgentGetCpuEmulator;
+    ptr_Agent_SetCpuEmulator AgentSetCpuEmulator;
+    // debugger: optional too (an older core); without DEBUGGER=1 they return M64ERR_UNSUPPORTED
+    ptr_Agent_VirtualToPhysical AgentVirtualToPhysical;
+    ptr_Agent_ReadVirtual AgentReadVirtual;
+    ptr_Agent_DebugEnable AgentDebugEnable;
+    ptr_Agent_DebugAddBreakpoint AgentDebugAddBreakpoint;
+    ptr_Agent_DebugRemoveBreakpoint AgentDebugRemoveBreakpoint;
+    ptr_Agent_DebugListBreakpoints AgentDebugListBreakpoints;
+    ptr_Agent_DebugReadHits AgentDebugReadHits;
+    ptr_Agent_DebugGetState AgentDebugGetState;
+    ptr_Agent_DebugContinue AgentDebugContinue;
+    ptr_Agent_DebugBreak AgentDebugBreak;
+    ptr_Agent_DebugGetRegisters AgentDebugGetRegisters;
+    ptr_Agent_DebugSetRegister AgentDebugSetRegister;
+    ptr_Agent_DebugProfile AgentDebugProfile;
+    ptr_Agent_DebugReadProfile AgentDebugReadProfile;
+    ptr_Agent_DebugDisassemble AgentDebugDisassemble;
     // VR: optional too (an older core)
     ptr_Agent_SetVRHead AgentSetVRHead;
     ptr_Agent_SetVRHands AgentSetVRHands;

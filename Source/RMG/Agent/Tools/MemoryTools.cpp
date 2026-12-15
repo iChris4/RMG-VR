@@ -272,10 +272,16 @@ ToolResult ReadMemoryTool(const ToolArgs& args)
     const u32 address = ResolveAddressOrPath(args, rdram, &how);
     const u32 physical = ToPhysical(address, size * count, rdram);
     const std::vector<u8> bytes = ReadRdram(physical, size * count);
+    const bool tlb = !TryPhysical(address, size * count, rdram);
 
-    std::string text = std::format("{} at {:08X}{}:\n", format, address, how.empty() ? "" : " (" + how + ")");
+    std::string text = std::format("{} at {:08X}{}{}:\n", format, address, how.empty() ? "" : " (" + how + ")",
+                                   tlb ? std::format(" (TLB-mapped, now at physical {:08X})", physical) : "");
     picojson::object structured;
     structured["address"] = JsonNumber(address);
+    if (tlb)
+    {
+        structured["physical"] = JsonNumber(physical);
+    }
     structured["format"] = JsonString(format);
     if (format == "string")
     {
@@ -483,8 +489,9 @@ ToolResult DumpStruct(const ToolArgs& args)
 
     std::string how;
     const u32 address = ResolveAddressOrPath(args, rdram, &how);
-    const u32 physical = ToPhysical(address, 4, rdram);
+    u32 physical = ToPhysical(address, 4, rdram);
     size = std::min(size, (rdram.size - physical) & ~3u);
+    physical = ToPhysical(address, size, rdram); // a TLB-mapped block: all its pages
 
     struct Read
     {
@@ -1353,22 +1360,68 @@ RdramInfo RequireRdram()
 
 u32 ToPhysical(u32 address, u32 size, const RdramInfo& rdram)
 {
-    if (address >= KSEG2)
+    if (const std::optional<u32> physical = TryPhysical(address, size, rdram))
     {
-        throw ToolError(std::format("{:08X} is in a TLB-mapped segment: give a KSEG0 address (80000000-{:08X}), a "
-                                    "KSEG1 one (A0000000) or a physical one.",
-                                    address, KSEG0 + rdram.size - 1));
+        return *physical;
     }
-    const std::optional<u32> physical = TryPhysical(address, size, rdram);
-    if (!physical)
+    const std::string range = std::format("{:08X}{}", address, size > 1 ? std::format(" (+{} bytes)", size) : "");
+    const bool direct = (address >= KSEG0 && address < KSEG2) || address < rdram.size;
+    if (direct)
     {
-        throw ToolError(std::format("{:08X}{} is not in RDRAM ({} MB): give a KSEG0 address (80000000-{:08X}), a KSEG1 "
-                                    "one (A0000000) or a physical one below {:08X}. TLB-mapped addresses (such as "
-                                    "7Fxxxxxx in some games) are not translated.",
-                                    address, size > 1 ? std::format(" (+{} bytes)", size) : "", rdram.size >> 20,
-                                    KSEG0 + rdram.size - 1, rdram.size));
+        throw ToolError(std::format("{} is not in RDRAM ({} MB): give a KSEG0 address (80000000-{:08X}), a KSEG1 one "
+                                    "(A0000000), a physical one below {:08X}, or a TLB-mapped one.",
+                                    range, rdram.size >> 20, KSEG0 + rdram.size - 1, rdram.size));
     }
-    return *physical;
+
+    // TLB-mapped (7Fxxxxxx in some games): each 4 KB page through the game's TLB as it is now; the
+    // pages of the range must follow each other in RDRAM
+    struct Translation
+    {
+        bool ok = false;
+        bool elsewhere = false; // run from outside RDRAM
+        u32 physical = 0;
+        u32 page = 0; // the page that failed
+    };
+    const Translation t = RunOnEmuThread<Translation>([address, size] {
+        Translation r;
+        const u64 end = u64{address} + std::max<u32>(size, 1);
+        for (u64 page = address & ~u64{0xFFF}; page < end; page += 0x1000)
+        {
+            const u32 vaddr = static_cast<u32>(std::max<u64>(page, address));
+            u32 physical = 0;
+            r.page = vaddr;
+            if (!CoreAgentVirtualToPhysical(vaddr, physical, &r.elsewhere))
+            {
+                return r;
+            }
+            if (vaddr == address)
+            {
+                r.physical = physical;
+            }
+            else if (physical != r.physical + (vaddr - address))
+            {
+                return r;
+            }
+        }
+        r.ok = true;
+        return r;
+    });
+    if (!t.ok)
+    {
+        if (t.page != address && !t.elsewhere)
+        {
+            throw ToolError(std::format("{} spans TLB pages that are not next to each other in RDRAM ({:08X} is "
+                                        "elsewhere or unmapped): read it in parts.",
+                                        range, t.page));
+        }
+        throw ToolError(DescribeUnmapped(t.page, t.elsewhere));
+    }
+    if (t.physical >= rdram.size || size > rdram.size - t.physical)
+    {
+        throw ToolError(std::format("{} is mapped to physical {:08X}, outside RDRAM ({} MB).", range, t.physical,
+                                    rdram.size >> 20));
+    }
+    return t.physical;
 }
 
 bool IsRdramPointer(u32 value, const RdramInfo& rdram)
@@ -1453,8 +1506,9 @@ void ClearAgentMemory()
 
 void RegisterMemoryTools(ToolRegistry& registry)
 {
-    const std::string addresses = "Addresses: KSEG0 (80000000-807FFFFF, as the game's pointers), KSEG1 (A0000000) or "
-                                  "physical (below 00800000); TLB-mapped ones are not translated.";
+    const std::string addresses = "Addresses: KSEG0 (80000000-807FFFFF, as the game's pointers), KSEG1 (A0000000), "
+                                  "physical (below 00800000), or TLB-mapped (7Fxxxxxx in some games: translated "
+                                  "through the game's TLB as it is now).";
 
     registry.Add({.name = "read_memory",
                   .title = "Read memory",
@@ -1462,9 +1516,9 @@ void RegisterMemoryTools(ToolRegistry& registry)
                                  "3C, as find_pointer_paths prints them). The N64 is big-endian; values are shown as "
                                  "the game sees them. dump_struct reads a block with each word's likely type. " +
                                      addresses +
-                                     " structuredContent: {address, format, values: [numbers; floats at full "
-                                     "precision, NaN/infinity as strings, u64 as hex strings]} or {address, format, "
-                                     "value} for a string.",
+                                     " structuredContent: {address, physical (TLB-mapped addresses only), format, "
+                                     "values: [numbers; floats at full precision, NaN/infinity as strings, u64 as hex "
+                                     "strings]} or {address, format, value} for a string.",
                   .input_schema = Schema()
                                       .Hex("address", "Start address.")
                                       .String("path", "Or a path to the start, e.g. [[8033B1AC]+68]+3C.")

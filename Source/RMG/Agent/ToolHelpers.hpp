@@ -169,6 +169,9 @@ std::string GetRomKey();
 
 // The state shown to the agent after most actions: state, game, counters.
 std::string DescribeEmulationState();
+// A game is loaded but the emulation thread has not ticked for 5 s: why that may be and what cannot
+// recover it. Empty otherwise.
+std::string DescribeStuckEmulation();
 
 // ---- RDRAM (MemoryTools.cpp) ----
 
@@ -179,8 +182,9 @@ struct RdramInfo
 };
 // A game runs and the core has the agent's memory functions. Throws ToolError.
 RdramInfo RequireRdram();
-// A KSEG0 (0x80000000), KSEG1 (0xA0000000) or physical address of `size` bytes in RDRAM to its
-// physical address. Throws ToolError for anything else (TLB-mapped addresses are not translated).
+// A KSEG0 (0x80000000), KSEG1 (0xA0000000), physical or TLB-mapped address of `size` bytes in
+// RDRAM to its physical address (TLB-mapped: through the game's TLB now, on the emulation thread,
+// so not from an emulation job). Throws ToolError for anything else.
 u32 ToPhysical(u32 address, u32 size, const RdramInfo& rdram);
 // A word the game could use as a pointer to RDRAM (KSEG0 or KSEG1).
 bool IsRdramPointer(u32 value, const RdramInfo& rdram);
@@ -205,8 +209,78 @@ std::optional<u32> CountDrawsOfOneFrame(std::string* why);
 // Loads the agent savestate `label` (EmulationTools.cpp); paused, one frame is stepped. Throws
 // ToolError when it does not exist or does not load.
 void LoadAgentState(const std::string& label);
+// Saves the agent savestate `label`, replacing it; paused, one frame is stepped. Throws ToolError.
+void SaveAgentState(const std::string& label);
 // Whether the agent savestate `label` exists for this game.
 bool HasAgentState(const std::string& label);
+
+// ---- test runs (CodeTools.cpp) ----
+
+struct Measure
+{
+    u64 frames = 0;
+    u64 vis = 0;
+    double seconds = 0;
+    bool hung = false;
+    bool cancelled = false;
+    std::optional<u32> draws;
+    std::string draws_note;
+};
+// Runs emulation (which must run) for `settle` game frames, then measures `measure` frames; hung
+// after `hang` without a new frame.
+Measure RunMeasure(u32 settle, u32 measure, std::chrono::milliseconds hang);
+// "30 frames in 60 VIs: 0.50 frames per VI (1.0 s). Draws in one frame: 120 (+5% vs baseline)."
+std::string FormatMeasure(const Measure& m, const std::optional<Measure>& baseline);
+// Adds a code to the user's cheat file and enables it, as add_code (ask the user first): `lines`
+// are the GameShark lines. Returns a sentence. Throws ToolError.
+std::string AddUserCode(const std::string& name, const std::vector<std::string>& lines, const std::string& note);
+
+// ---- CPU emulator and debugger (DebugTools.cpp) ----
+
+// "CPU: dynamic recompiler." for get_status, with the debugger's state; empty when the core can't
+// tell.
+std::string DescribeCpu();
+// The game is stopped by the debugger (a breakpoint, a step).
+bool IsStoppedByDebugger();
+// "Stopped by the debugger at 80246B30 (...)." while it is; empty otherwise.
+std::string DescribeDebugStop();
+// Throws ToolError while the game is stopped by the debugger: `what` needs it running.
+void RequireNotStopped(std::string_view what);
+// Turns the core's debugger on, the game in the pure interpreter (switched without a restart;
+// paused, one frame is stepped). Returns a sentence when it switched, else empty. Throws ToolError.
+std::string EnsureDebugging();
+// Once the agent has no breakpoint and no call profile left: turns the debugger off (a stopped game
+// goes on) and puts back the CPU emulator EnsureDebugging replaced. A sentence, empty otherwise.
+std::string ReleaseDebuggingIfUnused();
+// Neither KSEG0/KSEG1 nor a physical RDRAM address: the game's TLB maps it (7Fxxxxxx in some games).
+bool IsTlbAddress(u32 vaddr);
+// Why a TLB-mapped address cannot be reached now: `elsewhere` when the CPU runs it from outside RDRAM
+// (the recompiler's GoldenEye speed hack), else not mapped now.
+std::string DescribeUnmapped(u32 vaddr, bool elsewhere);
+// The physical address of a virtual one: KSEG0 and KSEG1, a physical RDRAM address as it is, the
+// others where the CPU finds them now (the game's TLB). Throws ToolError.
+u32 VirtualToPhysical(u32 vaddr);
+// `count` words at a virtual address as the CPU sees them (a physical RDRAM address as it is; pages
+// the recompiler runs from the cartridge are read there), on the emulation thread. Throws ToolError.
+std::vector<u32> ReadCode(u32 vaddr, u32 count);
+// One instruction as text, e.g. "addiu sp, sp, -0x18".
+std::string Disassemble(u32 word, u32 pc);
+// A function from its entry to the end of its last return (jr ra): the return after which none of
+// its branches reaches further.
+struct FunctionInfo
+{
+    u32 entry = 0;
+    std::vector<u32> words; // to its last return's delay slot
+    bool complete = false;  // that return was found within the limit
+    std::vector<u32> returns; // the jr ra
+    std::vector<u32> calls;   // the jal and jalr
+    u32 float_compares = 0;
+    u32 bool_results = 0; // v0 set to 0 or 1, or to a comparison
+};
+FunctionInfo ScanFunction(u32 entry, u32 max_instructions = 4096);
+// The instruction address of the "address" or "path" argument: as the CPU runs it (a physical RDRAM
+// address is taken as KSEG0). Throws ToolError.
+u32 ResolveCodeAddress(const ToolArgs& args, std::string* how);
 
 // PNG of top-down RGB rows, scaled down to at most `max_width` pixels wide. Throws ToolError.
 std::vector<u8> EncodePng(const std::vector<u8>& rgb, int width, int height, int max_width, int* out_width,

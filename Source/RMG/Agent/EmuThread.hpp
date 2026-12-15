@@ -25,7 +25,8 @@ namespace Agent
 {
 // Work for the emulation thread, which owns the emulated machine and the video plugin's context.
 // The core calls our tick on that thread after each VI, before the video plugin presents a
-// picture, and about every 10 ms while paused (Agent_SetTick); queued jobs run there.
+// picture, and about every 10 ms while paused or stopped by the debugger (Agent_SetTick); queued
+// jobs run there.
 //
 // Jobs capture what they use by value: a job whose caller gave up waiting may still run later.
 // A job must not wait for the UI thread or a tool call's thread.
@@ -38,13 +39,15 @@ class EmuThread final
         AfterVI = 0,
         Paused = 1,
         BeforeSwap = 2,
+        // stopped by the debugger: as in the pause loop
+        AtBreak = 3,
     };
 
     enum class When
     {
-        // after the next VI, or in the pause loop
+        // after the next VI, or in the pause loop (or a debugger stop)
         AnyTick,
-        // with a picture to read: before the next present, or in the pause loop
+        // with a picture to read: before the next present, or in the pause loop (or a debugger stop)
         Picture,
     };
 

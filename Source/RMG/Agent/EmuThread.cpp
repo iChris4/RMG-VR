@@ -123,7 +123,7 @@ void EmuThread::Tick(void* context, int point)
         for (auto it = thread->m_jobs.begin(); it != thread->m_jobs.end();)
         {
             const bool picture = (*it)->when == When::Picture;
-            if (where == Point::Paused || (where == Point::BeforeSwap) == picture)
+            if (where == Point::Paused || where == Point::AtBreak || (where == Point::BeforeSwap) == picture)
             {
                 jobs.push_back(*it);
                 it = thread->m_jobs.erase(it);

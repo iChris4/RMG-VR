@@ -76,6 +76,8 @@ ExternalProject_Add(mupen64plus-core
         OSD=0 NEW_DYNAREC=1 NO_ASM=$<BOOL:${NO_ASM}>
         KEYBINDINGS=0 ACCURATE_FPU=1 VULKAN=0 NETPLAY=$<BOOL:${NETPLAY}>
         VR=$<BOOL:${M64P_VR}>
+        # the VR core's debugger, for the Agent Server's breakpoints (no cost with the dynarec)
+        DEBUGGER=$<BOOL:${M64P_VR}> DEBUGGER_NO_DISASM=1
         TARGET=${CORE_FILE} DEBUG=${MAKE_DEBUG}
         CC=${MAKE_CC_COMPILER} CXX=${MAKE_CXX_COMPILER}
         OPTFLAGS=${MAKE_OPTFLAGS}
