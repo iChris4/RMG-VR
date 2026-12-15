@@ -14,17 +14,26 @@ namespace Agent
 {
 std::string GetServerInstructions()
 {
-    return R"INSTRUCTIONS(RMG-VR is Rosalie's Mupen GUI (RMG), a Nintendo 64 emulator, with OpenXR VR in mupen64plus-core and the GLideN64 video plugin. This server lets you help the user make N64 games comfortable in VR: drive emulation, look at the game, read the log, and (in later versions) tune the VR settings and place the HUD and 2D elements.
+    return R"INSTRUCTIONS(RMG-VR is Rosalie's Mupen GUI (RMG), a Nintendo 64 emulator, with OpenXR VR in mupen64plus-core and the GLideN64 video plugin. This server lets you help the user make N64 games comfortable in VR: drive emulation and the controllers, look at the game as each eye sees it, tune the VR settings, read the log, and (in later versions) place the HUD and 2D elements.
 
 General rules
 - The user wears the headset; you see screenshots. Depth, scale and comfort are the user's call: propose, then ask them to confirm in the headset before saving anything.
 - Start with get_status. Most tools need a running game: boot_game starts the ROM started last (or a path); otherwise ask the user to start it. stop_game, restart_game (the same ROM, from its start) and reset_game (the console's Reset button) recover a game that froze or needs a clean start; load a savestate afterwards. quit_rmg closes RMG: only when the user asks.
 - Make agent savestates (save_state label=...) as reference points, and load_state label=... to go back. Never write the user's slots 0-9 unless they ask (overwrite_user_slot=true). The core runs savestate saves and loads while emulation runs: when paused, they step one frame.
-- pause waits until emulation is paused; advance_frames steps frames the video plugin draws and stays paused. screenshot works while paused and while running; it shows the picture in RMG's window (in a VR session, what the desktop window mirrors).
+- pause waits until emulation is paused; advance_frames steps frames the video plugin draws and stays paused. screenshot works while paused and while running; in a VR session it shows both eye pictures side by side, as the headset shows them (eyes=left/right for one, eyes=desktop for RMG's window).
 - RMG pauses emulation when its window loses focus (its "Pause emulation on focus loss" setting, on by default), and always while its Settings dialog is open: if get_status says paused and you did not pause, that is why.
 - Tool calls run one at a time. A call sent in parallel waits for a quick one, but is refused while another call lets emulation run (advance_frames with several frames, boot, restart): run after it, it would see a game that has moved on. get_status, screenshot, read_log, cancel_tool, stop_game and quit_rmg work at any time: a screenshot during a long call shows that moment, cancel_tool ends a long call early, and stop_game recovers from a call that hangs.
 - Unknown tool arguments are ignored and reported: read the note.
-- Keep results small: 640 px screenshots (smaller for comparisons), read_log with a regex and max_lines.
-- read_log reads what RMG's log window gets: the core ([CORE], including the VR lines), the plugins ([GLideN64]...) and this server ([Agent]).)INSTRUCTIONS";
+- Keep results small: 640 px screenshots (smaller for comparisons; eye screenshots are two pictures), read_log with a regex and max_lines.
+- read_log reads what RMG's log window gets: the core ([CORE], including the VR lines), the plugins ([GLideN64]...) and this server ([Agent]).
+
+VR
+- get_status describes the VR session: simulated headset or OpenXR runtime, eye image size, tracking, the head pose from home, the fields of view, and which N64 controller the VR controllers play.
+- VR settings: list_vr_settings, then set_vr_setting to try a value. Global settings ([VR]) apply to every game; game settings (scope=game: UnitsPerMeter, BackgroundMode, BackgroundScale, Mode, CameraHeight, CameraForward) override them for the running game only, and value null removes the game's override. Live settings apply within a second: set_vr_setting returns once the headset shows the change (paused, it steps the few frames needed, as the game draws ahead of the picture on screen); the others apply when the next game starts. Changes stay in memory: ask the user before save_vr_settings, and reset_vr_settings puts your changes back. Saving also happens when the user presses OK in RMG's Settings dialog.
+- set_vr_pose gives the headset a head pose of yours (yaw, pitch, roll in degrees; position in metres from home), to look around a scene in screenshots (it returns once the headset shows the pose; in a screen quad layer the pose moves the layer, not the picture); clear_vr_pose returns to the tracked head. While a pose is set the headset ignores the user's head: tell the user, and clear it as soon as you are done. recenter_vr makes the current head the new home, as the user's recenter does.
+- set_vr_controls sets the VR controllers' sticks, triggers and buttons (when ControllerPort maps them to an N64 controller); clear_vr_controls gives them back to the user.
+
+Input
+- press_input plays steps of N64 buttons and stick on a controller (port 1 by default), timed in VIs, then releases everything and returns a screenshot. Hold a button 4 VIs or more, and put a wait step between two presses of the same button. list_input_controls gives the names. The user's own controller keeps working alongside it.)INSTRUCTIONS";
 }
 } // namespace Agent

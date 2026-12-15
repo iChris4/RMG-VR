@@ -50,6 +50,22 @@ bool IsPaused()
     return CoreIsEmulationPaused();
 }
 
+void PostToUiThread(std::function<void()> job)
+{
+    const Server::FrontendActions actions = Server::Get().GetFrontendActions();
+    if (!actions.post)
+    {
+        throw ToolError("RMG's window is not there to run this (RMG is closing).");
+    }
+    actions.post(std::move(job));
+}
+
+void ThrowUiThreadTimeout(std::chrono::milliseconds timeout)
+{
+    throw ToolError(std::format("RMG's window did not respond within {} ms (a dialog may be busy): try again.",
+                                timeout.count()));
+}
+
 void RequireGame()
 {
     if (!IsGameRunning())

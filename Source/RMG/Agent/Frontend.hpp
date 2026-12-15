@@ -30,6 +30,8 @@ struct FrontendActions
     std::function<void()> quit;
     // whether RMG's emulation thread runs (a game starts, runs or stops); any thread
     std::function<bool()> busy;
+    // runs a job on the UI thread (RMG-Core's settings functions are not thread-safe)
+    std::function<void(std::function<void()> job)> post;
 };
 
 // Starts, stops or restarts the server to match its settings. UI thread: at startup and after

@@ -12,6 +12,7 @@
 #define AGENT_MCPSERVER_HPP
 
 #include <array>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -40,6 +41,8 @@ struct McpServerOptions
   std::string token;
   // Lets tool calls in one at a time, except the `anytime` tools. None: calls are not gated.
   CallGate* gate = nullptr;
+  // Called before each tool call runs (any thread): an agent is at work.
+  std::function<void()> on_call;
 };
 
 // MCP over Streamable HTTP: one POST endpoint, one JSON-RPC message per request, JSON responses

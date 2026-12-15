@@ -1984,6 +1984,112 @@ CORE_EXPORT bool CoreSettingsKeyExists(std::string section, std::string key)
     return config_key_exists(section, key);
 }
 
+CORE_EXPORT bool CoreSettingsDeleteKey(std::string section, std::string key)
+{
+    struct Entry
+    {
+        std::string key;
+        m64p_type type;
+        int intValue = 0;
+        float floatValue = 0.0f;
+        std::string stringValue;
+    };
+    std::vector<std::pair<std::string, m64p_type>> keys;
+    std::vector<Entry> entries;
+    std::string error;
+    m64p_error ret;
+
+    if (!m64p::Config.IsHooked())
+    {
+        return false;
+    }
+
+    if (!config_section_exists(section) || !config_key_exists(section, key))
+    {
+        return true;
+    }
+
+    // the config API deletes whole sections only:
+    // the section is written again without the key
+    ret = m64p::Config.ListParameters(l_sectionHandle, &keys, [](void* context, const char* name, m64p_type type)
+    {
+        static_cast<std::vector<std::pair<std::string, m64p_type>>*>(context)->emplace_back(name, type);
+    });
+    if (ret != M64ERR_SUCCESS)
+    {
+        error = "CoreSettingsDeleteKey m64p::Config.ListParameters Failed: ";
+        error += m64p::Core.ErrorMessage(ret);
+        CoreSetError(error);
+        return false;
+    }
+
+    for (const auto& [name, type] : keys)
+    {
+        if (name == key)
+        {
+            continue;
+        }
+
+        Entry entry;
+        entry.key = name;
+        entry.type = type;
+        switch (type)
+        {
+            case M64TYPE_INT:
+            case M64TYPE_BOOL:
+                ret = m64p::Config.GetParameter(l_sectionHandle, name.c_str(), type, &entry.intValue, sizeof(entry.intValue));
+                break;
+            case M64TYPE_FLOAT:
+                ret = m64p::Config.GetParameter(l_sectionHandle, name.c_str(), type, &entry.floatValue, sizeof(entry.floatValue));
+                break;
+            case M64TYPE_STRING:
+            {
+                char buffer[4096] = {0};
+                ret = m64p::Config.GetParameter(l_sectionHandle, name.c_str(), type, buffer, sizeof(buffer));
+                entry.stringValue = buffer;
+            } break;
+        }
+        if (ret != M64ERR_SUCCESS)
+        {
+            error = "CoreSettingsDeleteKey m64p::Config.GetParameter Failed: ";
+            error += m64p::Core.ErrorMessage(ret);
+            CoreSetError(error);
+            return false;
+        }
+        entries.push_back(std::move(entry));
+    }
+
+    ret = m64p::Config.DeleteSection(section.c_str());
+    if (ret != M64ERR_SUCCESS)
+    {
+        error = "CoreSettingsDeleteKey m64p::Config.DeleteSection Failed: ";
+        error += m64p::Core.ErrorMessage(ret);
+        CoreSetError(error);
+        return false;
+    }
+    if (!config_section_open(section))
+    {
+        return false;
+    }
+
+    for (Entry& entry : entries)
+    {
+        void* value = entry.type == M64TYPE_FLOAT ? static_cast<void*>(&entry.floatValue) :
+                      entry.type == M64TYPE_STRING ? static_cast<void*>(entry.stringValue.data()) :
+                      static_cast<void*>(&entry.intValue);
+        ret = m64p::Config.SetParameter(l_sectionHandle, entry.key.c_str(), entry.type, value);
+        if (ret != M64ERR_SUCCESS)
+        {
+            error = "CoreSettingsDeleteKey m64p::Config.SetParameter Failed: ";
+            error += m64p::Core.ErrorMessage(ret);
+            CoreSetError(error);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 CORE_EXPORT bool CoreSettingsSetValue(SettingsID settingId, int value)
 {
     l_Setting setting = get_setting(settingId);

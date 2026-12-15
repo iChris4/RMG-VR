@@ -125,8 +125,10 @@ add_library(RMG-Agent STATIC
     Agent/ToolHelpers.cpp
     Agent/ToolRegistry.cpp
     Agent/Tools/EmulationTools.cpp
+    Agent/Tools/InputTools.cpp
     Agent/Tools/LogTools.cpp
     Agent/Tools/ScreenshotTools.cpp
+    Agent/Tools/VRTools.cpp
 )
 set_target_properties(RMG-Agent PROPERTIES
     CXX_STANDARD 20

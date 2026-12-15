@@ -13,6 +13,7 @@
 #include "api/m64p_common.h"
 #include "api/m64p_frontend.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -33,6 +34,52 @@ struct m64p_agent_counters_v1
 typedef m64p_error (*ptr_Agent_SetTick)(ptr_Agent_Tick tick, void* context);
 typedef m64p_error (*ptr_Agent_GetCounters)(m64p_agent_counters_v1* counters);
 typedef m64p_error (*ptr_Agent_ReadScreen)(void* pixels, int* width, int* height);
+typedef m64p_error (*ptr_Agent_SetPad)(int control_id, int active, uint32_t keys);
+struct m64p_agent_head_v1
+{
+    float yaw_deg, pitch_deg, roll_deg;
+    float x, y, z;
+};
+struct m64p_agent_hands_v1
+{
+    float stick[2][2];
+    float trigger[2];
+    float grip[2];
+    uint32_t buttons;
+};
+struct m64p_agent_vr_info_v1
+{
+    unsigned int size;
+    int state;
+    int simulated;
+    unsigned int image_width;
+    unsigned int image_height;
+    int tracking_mode;
+    int head_valid;
+    m64p_agent_head_v1 head;
+    float fov_deg[2][4];
+    int agent_head;
+    int agent_hands;
+    int controller_port;
+    int layer;
+    uint64_t pictures;
+    uint64_t frames;
+    uint64_t captured;
+    uint64_t frame_id;
+    uint64_t captured_frame_id;
+};
+struct m64p_agent_eye_info_v1
+{
+    unsigned int size;
+    int width, height;
+    int layer;
+    uint64_t picture;
+};
+typedef m64p_error (*ptr_Agent_SetVRHead)(const m64p_agent_head_v1* head);
+typedef m64p_error (*ptr_Agent_SetVRHands)(const m64p_agent_hands_v1* hands);
+typedef m64p_error (*ptr_Agent_GetVRInfo)(m64p_agent_vr_info_v1* info);
+typedef m64p_error (*ptr_Agent_SetEyeCapture)(int seconds);
+typedef m64p_error (*ptr_Agent_ReadEye)(int eye, void* pixels, size_t size, m64p_agent_eye_info_v1* info);
 
 namespace m64p
 {
@@ -72,6 +119,13 @@ class CoreApi
     ptr_Agent_SetTick AgentSetTick;
     ptr_Agent_GetCounters AgentGetCounters;
     ptr_Agent_ReadScreen AgentReadScreen;
+    ptr_Agent_SetPad AgentSetPad;
+    // VR: optional too (an older core)
+    ptr_Agent_SetVRHead AgentSetVRHead;
+    ptr_Agent_SetVRHands AgentSetVRHands;
+    ptr_Agent_GetVRInfo AgentGetVRInfo;
+    ptr_Agent_SetEyeCapture AgentSetEyeCapture;
+    ptr_Agent_ReadEye AgentReadEye;
 
   private:
     bool hooked = false;

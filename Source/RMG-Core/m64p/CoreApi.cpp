@@ -43,6 +43,12 @@ bool CoreApi::Hook(m64p_dynlib_handle handle)
     this->AgentSetTick = reinterpret_cast<ptr_Agent_SetTick>(CoreGetLibrarySymbol(handle, "Agent_SetTick"));
     this->AgentGetCounters = reinterpret_cast<ptr_Agent_GetCounters>(CoreGetLibrarySymbol(handle, "Agent_GetCounters"));
     this->AgentReadScreen = reinterpret_cast<ptr_Agent_ReadScreen>(CoreGetLibrarySymbol(handle, "Agent_ReadScreen"));
+    this->AgentSetPad = reinterpret_cast<ptr_Agent_SetPad>(CoreGetLibrarySymbol(handle, "Agent_SetPad"));
+    this->AgentSetVRHead = reinterpret_cast<ptr_Agent_SetVRHead>(CoreGetLibrarySymbol(handle, "Agent_SetVRHead"));
+    this->AgentSetVRHands = reinterpret_cast<ptr_Agent_SetVRHands>(CoreGetLibrarySymbol(handle, "Agent_SetVRHands"));
+    this->AgentGetVRInfo = reinterpret_cast<ptr_Agent_GetVRInfo>(CoreGetLibrarySymbol(handle, "Agent_GetVRInfo"));
+    this->AgentSetEyeCapture = reinterpret_cast<ptr_Agent_SetEyeCapture>(CoreGetLibrarySymbol(handle, "Agent_SetEyeCapture"));
+    this->AgentReadEye = reinterpret_cast<ptr_Agent_ReadEye>(CoreGetLibrarySymbol(handle, "Agent_ReadEye"));
 
     this->handle = handle;
     this->hooked = true;
@@ -68,6 +74,12 @@ bool CoreApi::Unhook(void)
     this->AgentSetTick = nullptr;
     this->AgentGetCounters = nullptr;
     this->AgentReadScreen = nullptr;
+    this->AgentSetPad = nullptr;
+    this->AgentSetVRHead = nullptr;
+    this->AgentSetVRHands = nullptr;
+    this->AgentGetVRInfo = nullptr;
+    this->AgentSetEyeCapture = nullptr;
+    this->AgentReadEye = nullptr;
 
     this->handle = nullptr;
     this->hooked = false;

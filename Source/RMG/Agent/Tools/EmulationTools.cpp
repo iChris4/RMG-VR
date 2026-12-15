@@ -109,7 +109,14 @@ ToolResult GetStatus(const ToolArgs&)
     }
 
     const int vr_state = CoreGetVRState();
-    text += std::format("\nVR: {}.", VRStateName(vr_state));
+    if (const std::string vr = DescribeVRSession(); !vr.empty())
+    {
+        text += "\n" + vr;
+    }
+    else
+    {
+        text += std::format("\nVR: {}.", VRStateName(vr_state));
+    }
     structured["vr_state"] = JsonNumber(vr_state);
 
     if (CoreHasAgent())
