@@ -604,6 +604,30 @@ ToolResult QuitRMG(const ToolArgs&)
 }
 } // namespace
 
+bool HasAgentState(const std::string& label)
+{
+    std::error_code error;
+    return std::filesystem::exists(AgentStatePath(label), error);
+}
+
+void LoadAgentState(const std::string& label)
+{
+    if (!HasAgentState(label))
+    {
+        throw ToolError(std::format("There is no agent savestate \"{}\" for this game: make one with save_state "
+                                    "label={} first.",
+                                    label, label));
+    }
+    const std::filesystem::path path = AgentStatePath(label);
+    bool stepped = false;
+    if (!RunStateCommand(
+            STATE_LOADED, [&] { return CoreLoadSaveState(path); }, 30s, &stepped))
+    {
+        throw ToolError(std::format("The core could not load the agent savestate \"{}\"; see read_log.", label));
+    }
+    LogBuffer::Get().AddServerLine("loaded " + ShowPath(path));
+}
+
 void RegisterEmulationTools(ToolRegistry& registry)
 {
     registry.Add({.name = "get_status",

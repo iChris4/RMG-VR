@@ -74,6 +74,11 @@ class EmuThread final
         return future.get();
     }
 
+    // Calls `hook` on the emulation thread after each VI (not while paused), before the queued
+    // jobs; nullptr removes it. One hook at a time: the last one set wins. Once this returns, the
+    // previous hook may still be finishing a call. The hook must be quick and must not throw.
+    void SetViHook(std::function<void()> hook);
+
     // When the last VI or pause loop tick ran.
     std::chrono::steady_clock::time_point GetLastTickTime() const;
     // Pause loop ticks so far: one more than a value read after a pause request means that
@@ -106,6 +111,7 @@ class EmuThread final
 
     std::mutex m_mutex;
     std::deque<std::shared_ptr<Entry>> m_jobs;
+    std::shared_ptr<const std::function<void()>> m_vi_hook;
     std::atomic<bool> m_installed{false};
     std::atomic<std::chrono::steady_clock::rep> m_last_tick{0};
     std::atomic<u64> m_paused_ticks{0};

@@ -1335,6 +1335,64 @@ Schema& TargetSchema(Schema& schema, bool rule)
 }
 } // namespace
 
+std::optional<u32> CountDrawsOfOneFrame(std::string* why)
+{
+    try
+    {
+        RequireElements();
+    }
+    catch (const ToolError& e)
+    {
+        *why = e.what();
+        return std::nullopt;
+    }
+    struct Started
+    {
+        int id = -1;
+        std::string error;
+    };
+    const Started started = RunOnEmuThread<Started>([] {
+        Started s;
+        s.id = CoreAgentGfxCapture(1);
+        if (s.id < 0)
+        {
+            s.error = CoreGetError();
+        }
+        return s;
+    });
+    if (started.id < 0)
+    {
+        *why = "the capture did not start: " + started.error;
+        return std::nullopt;
+    }
+    vragent_info info{};
+    const auto done = [&] {
+        info = GetGfxInfo();
+        return info.capture_id != static_cast<u32>(started.id) || info.capture_state == 3;
+    };
+    if (IsPaused())
+    {
+        for (int step = 0; step < 8 && !done() && !IsCallCancelled(); step++)
+        {
+            if (AdvanceFrames(1) == 0)
+            {
+                break;
+            }
+        }
+    }
+    else
+    {
+        WaitForEmulation(done, 3s, 10ms);
+    }
+    if (info.capture_id != static_cast<u32>(started.id) || info.capture_state != 3)
+    {
+        RunOnEmuThread<bool>([] { return CoreAgentGfxCapture(0); });
+        *why = "the capture did not finish in time";
+        return std::nullopt;
+    }
+    return info.draws + info.dropped;
+}
+
 void ClearAgentElements()
 {
     // any thread: the preview has its own lock in the plugin

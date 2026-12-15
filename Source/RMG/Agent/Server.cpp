@@ -35,6 +35,8 @@ Server::Server()
     RegisterVRTools(m_registry);
     RegisterInputTools(m_registry);
     RegisterElementTools(m_registry);
+    RegisterMemoryTools(m_registry);
+    RegisterCodeTools(m_registry);
 }
 
 Server::~Server() = default;
@@ -114,6 +116,7 @@ void Server::Start(u16 port, const std::string& token)
     }
     m_mcp = std::move(mcp);
     m_last_error.clear();
+    InstallSettingsSaveHook();
 
     if (!EmuThread::Get().Install())
     {
@@ -132,8 +135,11 @@ void Server::Stop()
     m_call_gate.Cancel();
     m_http.Stop();
     ClearAgentVR();
+    PutBackAgentSettings();
     ClearAgentInputs();
     ClearAgentElements();
+    ClearAgentMemory();
+    ClearAgentCodes();
     EmuThread::Get().Uninstall();
     m_stopping.store(false);
 
@@ -199,6 +205,11 @@ void Server::OnCoreStateChanged(int type, int value)
     if (type < 0 || static_cast<size_t>(type) >= STATE_TYPES)
     {
         return;
+    }
+    // CoreStateCallbackType::EmulationState, M64EMU_STOPPED
+    if (type == 1 && value == 1)
+    {
+        ForgetAgentCodes();
     }
     {
         std::lock_guard lock(m_state_mutex);

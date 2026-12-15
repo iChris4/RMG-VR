@@ -12,6 +12,7 @@
 // VR: the settings (the core's [VR] section and the game's VR_* keys), recentering, and the
 // agent's own head and VR controller inputs.
 
+#include "../LogBuffer.hpp"
 #include "../Server.hpp"
 #include "../ToolHelpers.hpp"
 
@@ -21,6 +22,7 @@
 #include <RMG-Core/VR.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <format>
@@ -395,15 +397,78 @@ const char* AppliesText(Applies applies)
     return applies == Applies::Live ? "live" : "next game";
 }
 
-// The values the agent's changes replaced, until saved or reset: the first value seen for each.
+bool SameValue(const VRSetting& setting, const Value& a, const Value& b)
+{
+    if (a.set != b.set)
+    {
+        return false;
+    }
+    if (!a.set)
+    {
+        return true;
+    }
+    switch (setting.kind)
+    {
+    case Kind::Bool:
+        return a.b == b.b;
+    case Kind::Int:
+        return a.i == b.i;
+    case Kind::Float:
+        return a.f == b.f;
+    case Kind::String:
+        return a.s == b.s;
+    }
+    return false;
+}
+
+// The agent's changes until saved or reset: the value each replaced (the first seen) and the
+// agent's last. Only save_vr_settings writes them: RMG saves its settings at other times too (a game
+// start, its dialogs, its plugins, closing), and the save hook keeps them out of those saves.
 struct Original
 {
     const VRSetting* setting;
     std::string section; // game keys
     Value value;
+    Value agent;
 };
 std::mutex s_changes_mutex;
 std::map<std::string, Original> s_changes; // by "<scope>.<key>[@section]"
+std::atomic<bool> s_saving_changes{false};  // save_vr_settings writes them
+std::vector<Original> s_reapply;            // during a save
+
+// CoreSettingsSave's hook, on the saving thread: the values the agent's changes replaced are
+// written for the save, then the agent's again. A setting changed since by someone else (the user
+// in a dialog) keeps that value, and the agent's change is forgotten.
+void SettingsSaveHook(void*, bool before)
+{
+    if (s_saving_changes.load())
+    {
+        return;
+    }
+    std::lock_guard lock(s_changes_mutex);
+    if (!before)
+    {
+        for (const Original& change : s_reapply)
+        {
+            WriteValue(*change.setting, change.section, change.agent);
+        }
+        s_reapply.clear();
+        return;
+    }
+    s_reapply.clear();
+    for (auto it = s_changes.begin(); it != s_changes.end();)
+    {
+        const Original& change = it->second;
+        if (!SameValue(*change.setting, ReadValue(*change.setting, change.section), change.agent))
+        {
+            it = s_changes.erase(it);
+            continue;
+        }
+        WriteValue(*change.setting, change.section, change.value);
+        s_reapply.push_back(change);
+        ++it;
+    }
+}
 
 std::string ChangeId(const VRSetting& setting, const std::string& section)
 {
@@ -609,9 +674,11 @@ ToolResult SetVRSetting(const ToolArgs& args)
         {
             throw ToolError(std::format("The setting was not written: {}", CoreGetError()));
         }
+        const Value written = ReadValue(setting, section);
         {
             std::lock_guard lock(s_changes_mutex);
-            s_changes.try_emplace(id, Original{&setting, section, before});
+            auto [it, added] = s_changes.try_emplace(id, Original{&setting, section, before, written});
+            it->second.agent = written;
         }
         return std::format("{} {}: {} -> {} (in memory, {}). save_vr_settings writes it to the config file; "
                            "reset_vr_settings puts the agent's changes back.",
@@ -628,7 +695,10 @@ ToolResult SaveVRSettings(const ToolArgs&)
 {
     const std::string changed = ChangedList();
     RunOnUiThread<bool>([] {
-        if (!CoreSettingsSave())
+        s_saving_changes.store(true);
+        const bool saved = CoreSettingsSave();
+        s_saving_changes.store(false);
+        if (!saved)
         {
             throw ToolError("The config file was not written: " + CoreGetError());
         }
@@ -658,6 +728,13 @@ ToolResult ResetVRSettings(const ToolArgs& args)
         std::string restored;
         for (const auto& [id, original] : changes)
         {
+            if (!SameValue(*original.setting, ReadValue(*original.setting, original.section), original.agent))
+            {
+                restored += (restored.empty() ? "" : ", ") +
+                            std::format("{} {} kept (changed since by the user)", ScopeName(*original.setting),
+                                        original.setting->key);
+                continue;
+            }
             if (!WriteValue(*original.setting, original.section, original.value))
             {
                 throw ToolError(std::format("{} {} was not put back: {}", ScopeName(*original.setting),
@@ -993,6 +1070,32 @@ std::string DescribeVRSession()
     return text;
 }
 
+void InstallSettingsSaveHook()
+{
+    CoreSettingsSetSaveHook(SettingsSaveHook, nullptr);
+}
+
+void PutBackAgentSettings()
+{
+    {
+        std::lock_guard lock(s_changes_mutex);
+        for (const auto& [id, change] : s_changes)
+        {
+            if (SameValue(*change.setting, ReadValue(*change.setting, change.section), change.agent))
+            {
+                WriteValue(*change.setting, change.section, change.value);
+            }
+        }
+        if (!s_changes.empty())
+        {
+            LogBuffer::Get().AddServerLine(
+                std::format("put back {} VR setting(s) the agent changed and did not save", s_changes.size()));
+        }
+        s_changes.clear();
+    }
+    CoreSettingsSetSaveHook(nullptr, nullptr);
+}
+
 void ClearAgentVR()
 {
     if (CoreHasAgentVR())
@@ -1047,10 +1150,11 @@ void RegisterVRTools(ToolRegistry& registry)
                   .description = "Changes a VR setting in memory: live settings apply within a second, and the "
                                  "call returns once the headset shows the change (paused: it steps the few frames "
                                  "needed, unless advance=false); the others apply when the next game starts. "
-                                 "Nothing is written to the config file until save_vr_settings, which the user "
-                                 "should agree to (RMG's own Settings dialog saves everything too when the user "
-                                 "presses OK). reset_vr_settings puts the agent's changes back. value null: the "
-                                 "default (global) or not set (game: the global value applies again).",
+                                 "Only save_vr_settings, which the user should agree to, writes the agent's changes "
+                                 "to the config file: RMG's own saves (a game start, its dialogs, closing) keep the "
+                                 "values they replaced, unless the user changes the setting. reset_vr_settings puts "
+                                 "them back, and so does stopping the server. value null: the default (global) or "
+                                 "not set (game: the global value applies again).",
                   .input_schema = Schema()
                                       .String("key", "The setting, e.g. UnitsPerMeter (list_vr_settings).")
                                       .Object("value", "A number, true/false, a string (BackgroundMode, Mode) or null.",
@@ -1065,8 +1169,8 @@ void RegisterVRTools(ToolRegistry& registry)
 
     registry.Add({.name = "save_vr_settings",
                   .title = "Save the VR settings",
-                  .description = "Writes RMG's settings to the config file, with the agent's VR changes. Ask the "
-                                 "user first.",
+                  .description = "Writes RMG's settings to the config file, with the agent's VR changes (the "
+                                 "only way they are saved). Ask the user first.",
                   .input_schema = Schema().Build(),
                   .handler = SaveVRSettings});
 

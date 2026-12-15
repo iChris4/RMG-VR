@@ -190,6 +190,88 @@ CORE_EXPORT bool CoreAgentSetPad(int port, bool active, uint32_t keys)
     return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentSetPad m64p::Core.AgentSetPad()", ret);
 }
 
+CORE_EXPORT bool CoreHasAgentMemory(void)
+{
+    return m64p::Core.IsHooked() &&
+            m64p::Core.AgentGetMemoryInfo != nullptr &&
+            m64p::Core.AgentReadMemory != nullptr &&
+            m64p::Core.AgentWriteMemory != nullptr;
+}
+
+CORE_EXPORT bool CoreAgentGetMemoryInfo(CoreAgentMemoryInfo& info)
+{
+    if (!CoreHasAgentMemory())
+    {
+        CoreSetError("CoreAgentGetMemoryInfo Failed: the core has no agent memory functions");
+        return false;
+    }
+
+    m64p_agent_memory_info_v1 memory = {};
+    memory.size = sizeof(memory);
+    m64p_error ret = m64p::Core.AgentGetMemoryInfo(&memory);
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentGetMemoryInfo m64p::Core.AgentGetMemoryInfo()", ret);
+    }
+    info.rdramSize = memory.rdram_size;
+    info.entryPoint = memory.entry_point;
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentReadMemory(uint32_t address, uint8_t* bytes, size_t size)
+{
+    if (!CoreHasAgentMemory())
+    {
+        CoreSetError("CoreAgentReadMemory Failed: the core has no agent memory functions");
+        return false;
+    }
+
+    m64p_error ret = m64p::Core.AgentReadMemory(address, bytes, size);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentReadMemory m64p::Core.AgentReadMemory()", ret);
+}
+
+CORE_EXPORT bool CoreAgentWriteMemory(uint32_t address, const uint8_t* bytes, size_t size)
+{
+    if (!CoreHasAgentMemory())
+    {
+        CoreSetError("CoreAgentWriteMemory Failed: the core has no agent memory functions");
+        return false;
+    }
+
+    m64p_error ret = m64p::Core.AgentWriteMemory(address, bytes, size);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentWriteMemory m64p::Core.AgentWriteMemory()", ret);
+}
+
+CORE_EXPORT bool CoreAgentSetCheat(const std::string& name, const std::vector<CoreAgentCheatCode>& codes)
+{
+    if (!m64p::Core.IsHooked() || codes.empty())
+    {
+        CoreSetError("CoreAgentSetCheat Failed: no core, or no code");
+        return false;
+    }
+
+    std::vector<m64p_cheat_code> list;
+    list.reserve(codes.size());
+    for (const CoreAgentCheatCode& code : codes)
+    {
+        list.push_back({code.address, code.value});
+    }
+    m64p_error ret = m64p::Core.AddCheat(name.c_str(), list.data(), static_cast<int>(list.size()));
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentSetCheat m64p::Core.AddCheat()", ret);
+}
+
+CORE_EXPORT bool CoreAgentEnableCheat(const std::string& name, bool enabled)
+{
+    if (!m64p::Core.IsHooked())
+    {
+        CoreSetError("CoreAgentEnableCheat Failed: no core");
+        return false;
+    }
+
+    m64p_error ret = m64p::Core.CheatEnabled(name.c_str(), enabled ? 1 : 0);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentEnableCheat m64p::Core.CheatEnabled()", ret);
+}
+
 CORE_EXPORT bool CoreHasAgentVR(void)
 {
     return m64p::Core.IsHooked() &&

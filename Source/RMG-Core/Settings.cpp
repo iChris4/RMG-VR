@@ -1758,6 +1758,15 @@ static bool string_to_string_list(const std::string& string, std::vector<std::st
 // Exported Functions
 //
 
+static void (*l_SaveHook)(void* context, bool before) = nullptr;
+static void* l_SaveHookContext = nullptr;
+
+CORE_EXPORT void CoreSettingsSetSaveHook(void (*hook)(void* context, bool before), void* context)
+{
+    l_SaveHook = hook;
+    l_SaveHookContext = context;
+}
+
 CORE_EXPORT bool CoreSettingsSave(void)
 {
     std::string error;
@@ -1768,12 +1777,24 @@ CORE_EXPORT bool CoreSettingsSave(void)
         return false;
     }
 
+    void (*hook)(void*, bool) = l_SaveHook;
+    void* hookContext = l_SaveHookContext;
+    if (hook != nullptr)
+    {
+        hook(hookContext, true);
+    }
+
     ret = m64p::Config.SaveFile();
     if (ret != M64ERR_SUCCESS)
     {
         error = "CoreSettingsSave m64p::Config.SaveFile Failed: ";
         error += m64p::Core.ErrorMessage(ret);
         CoreSetError(error);
+    }
+
+    if (hook != nullptr)
+    {
+        hook(hookContext, false);
     }
 
     return ret == M64ERR_SUCCESS;

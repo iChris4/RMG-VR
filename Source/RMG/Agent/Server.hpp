@@ -119,13 +119,25 @@ void RegisterLogTools(ToolRegistry& registry);
 void RegisterVRTools(ToolRegistry& registry);
 void RegisterInputTools(ToolRegistry& registry);
 void RegisterElementTools(ToolRegistry& registry);
+void RegisterMemoryTools(ToolRegistry& registry);
+void RegisterCodeTools(ToolRegistry& registry);
 
 // Drop what the agent set in the core when the server stops: its head pose and VR controller
 // inputs, the eye copies (VRTools.cpp), and its N64 controller inputs (InputTools.cpp).
 void ClearAgentVR();
+// Keeps the agent's unsaved VR setting changes out of RMG's settings saves (VRTools.cpp); UI thread.
+void InstallSettingsSaveHook();
+// Puts back the VR settings the agent changed and did not save, and removes the hook; UI thread.
+void PutBackAgentSettings();
 void ClearAgentInputs();
 // Removes the element preview (ElementTools.cpp); any thread.
 void ClearAgentElements();
+// Drops the saved dumps, pointer paths and cheat search, and the VI hook (MemoryTools.cpp).
+void ClearAgentMemory();
+// Turns off the agent's temporary codes in the core (CodeTools.cpp).
+void ClearAgentCodes();
+// Forgets them when emulation stops: the core drops its cheats then. Any thread.
+void ForgetAgentCodes();
 } // namespace Agent
 
 #endif // AGENT_SERVER_HPP
