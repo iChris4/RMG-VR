@@ -101,7 +101,30 @@ bool WaitForEmulation(const std::function<bool()>& predicate, std::chrono::milli
                       std::chrono::milliseconds poll)
 {
     MarkCallRunsEmulation();
-    return WaitUntil([&] { return IsCallCancelled() || predicate(); }, timeout, poll) && !IsCallCancelled();
+    RequireNotStopped("This");
+    // a breakpoint may stop the game meanwhile: the wait would never end
+    bool stopped = false;
+    const bool done = WaitUntil(
+                          [&] {
+                              if (IsCallCancelled())
+                              {
+                                  return true;
+                              }
+                              if (IsStoppedByDebugger())
+                              {
+                                  stopped = true;
+                                  return true;
+                              }
+                              return predicate();
+                          },
+                          timeout, poll) &&
+                      !IsCallCancelled();
+    if (stopped)
+    {
+        throw ToolError("A breakpoint stopped the game meanwhile. " + DescribeDebugStop() +
+                        " continue lets it go on; remove_breakpoint all=true ends the debugging.");
+    }
+    return done;
 }
 
 void ThrowEmuThreadTimeout(std::chrono::milliseconds timeout)
@@ -113,6 +136,11 @@ void ThrowEmuThreadTimeout(std::chrono::milliseconds timeout)
     if (Server::Get().IsStopping())
     {
         throw ToolError("The agent server is shutting down.");
+    }
+    if (const std::string stuck = DescribeStuckEmulation(); !stuck.empty())
+    {
+        throw ToolError(std::format("The emulation thread did not run the request within {} ms. {}", timeout.count(),
+                                    stuck));
     }
     throw ToolError(std::format("The emulation thread did not run the request within {} ms: the game may be "
                                 "loading, or emulation is stuck (get_status shows when it last ran).",
@@ -146,6 +174,8 @@ void PauseEmulation()
     {
         return;
     }
+    // the core pauses at a VI, which a game stopped by the debugger never reaches
+    RequireNotStopped("Pausing");
     EmuThread& thread = EmuThread::Get();
     const u64 ticks = thread.GetPausedTicks();
     if (!CorePauseEmulation())
@@ -156,6 +186,10 @@ void PauseEmulation()
     if (thread.IsInstalled() &&
         !WaitUntil([&] { return thread.GetPausedTicks() > ticks || !IsGameRunning(); }, 5s, 1ms))
     {
+        if (const std::string stuck = DescribeStuckEmulation(); !stuck.empty())
+        {
+            throw ToolError("Emulation did not reach the pause loop within 5 s. " + stuck);
+        }
         throw ToolError("Emulation did not reach the pause loop within 5 s: the emulated machine may be stuck "
                         "(no vertical interrupt). stop_game recovers it.");
     }
@@ -303,7 +337,40 @@ std::string DescribeEmulationState()
         const Counters counters = GetCounters();
         text += std::format(" VIs {}, frames {}.", counters.vis, counters.frames);
     }
+    if (const std::string stop = DescribeDebugStop(); !stop.empty())
+    {
+        text += " " + stop;
+    }
+    if (const std::string stuck = DescribeStuckEmulation(); !stuck.empty())
+    {
+        text += " " + stuck;
+    }
     return text;
+}
+
+std::string DescribeStuckEmulation()
+{
+    EmuThread& thread = EmuThread::Get();
+    if (!thread.IsInstalled() || !IsGameRunning())
+    {
+        return {};
+    }
+    const auto last = thread.GetLastTickTime();
+    if (last.time_since_epoch().count() == 0)
+    {
+        return {};
+    }
+    const auto age = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - last);
+    if (age < 5s)
+    {
+        return {};
+    }
+    return std::format("The emulation thread has not ticked for {} s (it ticks at every VI, paused or not): it is "
+                       "busy or stuck inside the emulator. If that lasts, a common cause is the RSP plugin running "
+                       "a broken task forever (the LLE RSP that the HLE plugin hands unknown tasks to), which a bad "
+                       "patch or memory write can cause: stop_game and quit_rmg cannot end that, and the user has "
+                       "to close RMG (with the Task Manager if it does not close). Tell the user.",
+                       age.count());
 }
 
 std::vector<u8> EncodePng(const std::vector<u8>& rgb, int width, int height, int max_width, int* out_width,

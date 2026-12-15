@@ -68,6 +68,159 @@ bool CoreAgentGetMemoryInfo(CoreAgentMemoryInfo& info);
 bool CoreAgentReadMemory(uint32_t address, uint8_t* bytes, size_t size);
 bool CoreAgentWriteMemory(uint32_t address, const uint8_t* bytes, size_t size);
 
+// the CPU emulator running the game: 0 pure interpreter, 1 cached
+// interpreter, 2 dynamic recompiler; -1 without a game, or when the core
+// can't tell
+int CoreAgentGetCpuEmulator(void);
+
+// the game goes on in another CPU emulator from the end of the next
+// interrupt, without a restart (breakpoints need an interpreter); the
+// settings don't change. CoreAgentGetCpuEmulator shows the change.
+bool CoreAgentSetCpuEmulator(int emulator);
+
+// the physical address of a virtual one: KSEG0 and KSEG1 directly, the
+// others where the CPU finds them now (the game's TLB, or the recompiler's
+// map). On failure, `elsewhere` (may be null) tells whether the CPU runs the
+// address from outside RDRAM: the recompiler's speed hack for GoldenEye runs
+// its 7Fxxxxxx code from the cartridge. Emulation thread only (from the tick)
+bool CoreAgentVirtualToPhysical(uint32_t vaddr, uint32_t& paddr, bool* elsewhere = nullptr);
+
+// bytes at a virtual address as the CPU sees them now, in the N64's byte
+// order, from RDRAM or from the cartridge for pages the recompiler runs from
+// there; fails when a page is not mapped. Emulation thread only (from the tick)
+bool CoreAgentReadVirtual(uint32_t vaddr, uint8_t* bytes, size_t size);
+
+// The core's debugger (a core built with DEBUGGER=1, see the core's
+// api/m64p_agent.h): breakpoints only the pure interpreter checks all of,
+// recorded hits, stops, registers and the call profile. While the game
+// is stopped, the tick keeps running (point 3). Emulation thread only
+// (from the tick), except where noted.
+
+// breakpoint flags: one kind, EXEC or READ and/or WRITE, and options
+constexpr uint32_t CORE_AGENT_BP_EXEC = 0x01;   // virtual addresses
+constexpr uint32_t CORE_AGENT_BP_READ = 0x02;   // physical addresses
+constexpr uint32_t CORE_AGENT_BP_WRITE = 0x04;  // physical addresses
+constexpr uint32_t CORE_AGENT_BP_TRACE = 0x08;  // record and go on
+constexpr uint32_t CORE_AGENT_BP_RETURN = 0x10; // EXEC on a jr ra: after its delay slot
+// conditions: register condReg against condValue, 32 bits
+enum CoreAgentCond
+{
+    CORE_AGENT_COND_NONE = 0,
+    CORE_AGENT_COND_EQ,
+    CORE_AGENT_COND_NE,
+    CORE_AGENT_COND_LT, // signed
+    CORE_AGENT_COND_LE,
+    CORE_AGENT_COND_GT,
+    CORE_AGENT_COND_GE,
+    CORE_AGENT_COND_LTU, // unsigned
+    CORE_AGENT_COND_LEU,
+    CORE_AGENT_COND_GTU,
+    CORE_AGENT_COND_GEU,
+    CORE_AGENT_COND_AND, // a bit of condValue is set
+};
+// condReg: 0 to 31 a general register, or the bytes read or written
+constexpr int CORE_AGENT_REG_VALUE = 32;
+// CoreAgentDebugSetRegister: 1 to 31 a general register, or
+constexpr int CORE_AGENT_REG_PC = 32;
+constexpr int CORE_AGENT_REG_HI = 33;
+constexpr int CORE_AGENT_REG_LO = 34;
+constexpr int CORE_AGENT_REG_FPR_SINGLE = 64; // + register
+constexpr int CORE_AGENT_REG_FPR_DOUBLE = 96; // + register
+
+struct CoreAgentBreakpoint
+{
+    int id = 0;
+    uint32_t flags = 0;
+    uint32_t address = 0;
+    uint32_t endAddress = 0; // last byte (EXEC: last instruction)
+    int cond = CORE_AGENT_COND_NONE;
+    int condReg = 0;
+    uint32_t condValue = 0;
+    // listed
+    bool enabled = false;
+    bool agent = false; // the agent's; else a debugger frontend's
+    uint64_t hits = 0;
+};
+
+struct CoreAgentHit
+{
+    uint64_t number = 0;
+    int id = 0;
+    uint32_t kind = 0; // EXEC, READ or WRITE, plus RETURN
+    uint32_t pc = 0;   // a return: the jr
+    uint32_t ra = 0, sp = 0;
+    uint32_t a[4] = {};
+    uint32_t v0 = 0; // a return: after the delay slot
+    uint32_t f0 = 0; // f0's bits as a single
+    uint32_t address = 0; // READ, WRITE: the first byte (physical)
+    uint32_t value = 0;   // READ, WRITE: the bytes
+    uint32_t accessSize = 0;
+    uint64_t vi = 0;
+};
+
+struct CoreAgentDebugState
+{
+    bool enabled = false; // the agent's debugging is on
+    bool active = false;  // the core checks breakpoints
+    bool stopped = false;
+    uint64_t stops = 0; // a new stop changes it
+    // the last stop
+    int id = -1;       // the breakpoint; -1 a step or a break request
+    uint32_t kind = 0; // 0 a step or a break request
+    uint32_t pc = 0;   // the instruction about to run; READ, WRITE: the one accessing memory
+    bool delaySlot = false;
+    uint32_t address = 0;
+    uint32_t value = 0;
+    uint32_t accessSize = 0;
+    //
+    uint64_t hits = 0; // the last recorded hit's number
+    bool profiling = false;
+};
+
+struct CoreAgentRegisters
+{
+    uint32_t pc = 0; // after a READ or WRITE stop: the accessing instruction + 4
+    bool delaySlot = false;
+    uint64_t gpr[32] = {};
+    uint64_t hi = 0, lo = 0;
+    uint32_t cp0[32] = {};
+    uint32_t fprSingle[32] = {};
+    uint64_t fprDouble[32] = {};
+    uint32_t fcr31 = 0;
+};
+
+struct CoreAgentCall
+{
+    uint32_t target = 0;
+    uint32_t site = 0;
+    uint64_t count = 0;
+};
+
+// returns whether the core has a debugger (any thread)
+bool CoreHasAgentDebug(void);
+bool CoreAgentDebugEnable(bool enable);
+// sets bp.id
+bool CoreAgentDebugAddBreakpoint(CoreAgentBreakpoint& bp);
+// the agent's breakpoint id, or all of them with -1
+bool CoreAgentDebugRemoveBreakpoint(int id);
+bool CoreAgentDebugListBreakpoints(std::vector<CoreAgentBreakpoint>& list);
+// up to `max` hits from number `first`, oldest first (the core keeps the last 32768)
+bool CoreAgentDebugReadHits(uint64_t first, uint32_t max, std::vector<CoreAgentHit>& hits);
+// any thread
+bool CoreAgentDebugGetState(CoreAgentDebugState& state);
+// a stopped game goes on: until a breakpoint (0) or for `steps` instructions; any thread
+bool CoreAgentDebugContinue(int steps);
+// stops the game at its next instruction; any thread
+bool CoreAgentDebugBreak(void);
+bool CoreAgentDebugGetRegisters(CoreAgentRegisters& regs);
+// while stopped
+bool CoreAgentDebugSetRegister(int reg, uint64_t value);
+// on starts a new call profile
+bool CoreAgentDebugProfile(bool on);
+bool CoreAgentDebugReadProfile(std::vector<CoreAgentCall>& calls, uint64_t& lost);
+// one instruction as text; any thread
+bool CoreAgentDebugDisassemble(uint32_t instruction, uint32_t pc, std::string& text);
+
 // the agent's own GameShark codes, in the core only (no cheat file, no
 // setting): the core applies an enabled one at each VI, and puts back
 // what its 80/81 codes overwrote when it is disabled. A name stays in

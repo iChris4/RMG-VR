@@ -106,6 +106,11 @@ ToolResult GetStatus(const ToolArgs&)
         {
             text += " The emulation thread last ticked " + FormatAge(EmuThread::Get().GetLastTickTime()) + ".";
         }
+        if (const std::string cpu = DescribeCpu(); !cpu.empty())
+        {
+            text += "\n" + cpu;
+            structured["cpu_emulator"] = JsonNumber(CoreAgentGetCpuEmulator());
+        }
     }
 
     const int vr_state = CoreGetVRState();
@@ -255,6 +260,8 @@ bool RunStateCommand(int type, const std::function<bool()>& command, std::chrono
                      bool* stepped)
 {
     RequireGame();
+    // the core takes savestates at the end of an interrupt, which a stopped game never reaches
+    RequireNotStopped(type == STATE_SAVED ? "A savestate save" : "A savestate load");
     const bool paused = IsPaused();
     if (paused)
     {
@@ -626,6 +633,24 @@ void LoadAgentState(const std::string& label)
         throw ToolError(std::format("The core could not load the agent savestate \"{}\"; see read_log.", label));
     }
     LogBuffer::Get().AddServerLine("loaded " + ShowPath(path));
+}
+
+void SaveAgentState(const std::string& label)
+{
+    const std::filesystem::path path = AgentStatePath(label);
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (error)
+    {
+        throw ToolError(std::format("Cannot create {}: {}", ShowPath(path.parent_path()), error.message()));
+    }
+    bool stepped = false;
+    if (!RunStateCommand(
+            STATE_SAVED, [&] { return CoreSaveState(path); }, 30s, &stepped))
+    {
+        throw ToolError(std::format("The core could not write the agent savestate \"{}\"; see read_log.", label));
+    }
+    LogBuffer::Get().AddServerLine("saved " + ShowPath(path));
 }
 
 void RegisterEmulationTools(ToolRegistry& registry)

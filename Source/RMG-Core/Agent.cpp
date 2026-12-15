@@ -242,6 +242,307 @@ CORE_EXPORT bool CoreAgentWriteMemory(uint32_t address, const uint8_t* bytes, si
     return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentWriteMemory m64p::Core.AgentWriteMemory()", ret);
 }
 
+CORE_EXPORT int CoreAgentGetCpuEmulator(void)
+{
+    if (!m64p::Core.IsHooked() || m64p::Core.AgentGetCpuEmulator == nullptr)
+    {
+        return -1;
+    }
+    return m64p::Core.AgentGetCpuEmulator();
+}
+
+CORE_EXPORT bool CoreAgentSetCpuEmulator(int emulator)
+{
+    if (!m64p::Core.IsHooked() || m64p::Core.AgentSetCpuEmulator == nullptr)
+    {
+        CoreSetError("CoreAgentSetCpuEmulator Failed: the core can't change its CPU emulator during a game");
+        return false;
+    }
+
+    m64p_error ret = m64p::Core.AgentSetCpuEmulator(emulator);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentSetCpuEmulator m64p::Core.AgentSetCpuEmulator()", ret);
+}
+
+CORE_EXPORT bool CoreAgentVirtualToPhysical(uint32_t vaddr, uint32_t& paddr, bool* elsewhere)
+{
+    if (elsewhere != nullptr)
+    {
+        *elsewhere = false;
+    }
+    if (!m64p::Core.IsHooked() || m64p::Core.AgentVirtualToPhysical == nullptr)
+    {
+        CoreSetError("CoreAgentVirtualToPhysical Failed: the core has no Agent_VirtualToPhysical");
+        return false;
+    }
+
+    m64p_error ret = m64p::Core.AgentVirtualToPhysical(vaddr, &paddr);
+    if (ret == M64ERR_UNSUPPORTED && elsewhere != nullptr)
+    {
+        *elsewhere = true;
+    }
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentVirtualToPhysical m64p::Core.AgentVirtualToPhysical()", ret);
+}
+
+CORE_EXPORT bool CoreAgentReadVirtual(uint32_t vaddr, uint8_t* bytes, size_t size)
+{
+    if (!m64p::Core.IsHooked() || m64p::Core.AgentReadVirtual == nullptr)
+    {
+        CoreSetError("CoreAgentReadVirtual Failed: the core has no Agent_ReadVirtual");
+        return false;
+    }
+
+    m64p_error ret = m64p::Core.AgentReadVirtual(vaddr, bytes, size);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentReadVirtual m64p::Core.AgentReadVirtual()", ret);
+}
+
+//
+// Debugger
+//
+
+CORE_EXPORT bool CoreHasAgentDebug(void)
+{
+    if (!m64p::Core.IsHooked() ||
+        m64p::Core.AgentDebugEnable == nullptr ||
+        m64p::Core.AgentDebugAddBreakpoint == nullptr ||
+        m64p::Core.AgentDebugRemoveBreakpoint == nullptr ||
+        m64p::Core.AgentDebugListBreakpoints == nullptr ||
+        m64p::Core.AgentDebugReadHits == nullptr ||
+        m64p::Core.AgentDebugGetState == nullptr ||
+        m64p::Core.AgentDebugContinue == nullptr ||
+        m64p::Core.AgentDebugBreak == nullptr ||
+        m64p::Core.AgentDebugGetRegisters == nullptr ||
+        m64p::Core.AgentDebugSetRegister == nullptr ||
+        m64p::Core.AgentDebugProfile == nullptr ||
+        m64p::Core.AgentDebugReadProfile == nullptr ||
+        m64p::Core.AgentDebugDisassemble == nullptr)
+    {
+        return false;
+    }
+
+    // a core built without DEBUGGER=1 has them, but they do nothing
+    m64p_agent_debug_state_v1 state = {};
+    state.size = sizeof(state);
+    return m64p::Core.AgentDebugGetState(&state) != M64ERR_UNSUPPORTED;
+}
+
+#define REQUIRE_AGENT_DEBUG(function)                                                      \
+    if (!m64p::Core.IsHooked() || m64p::Core.Agent##function == nullptr)                   \
+    {                                                                                      \
+        CoreSetError("CoreAgent" #function " Failed: the core has no Agent_" #function);   \
+        return false;                                                                      \
+    }
+
+CORE_EXPORT bool CoreAgentDebugEnable(bool enable)
+{
+    REQUIRE_AGENT_DEBUG(DebugEnable);
+    m64p_error ret = m64p::Core.AgentDebugEnable(enable ? 1 : 0);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentDebugEnable m64p::Core.AgentDebugEnable()", ret);
+}
+
+CORE_EXPORT bool CoreAgentDebugAddBreakpoint(CoreAgentBreakpoint& bp)
+{
+    REQUIRE_AGENT_DEBUG(DebugAddBreakpoint);
+    m64p_agent_breakpoint_v1 core = {};
+    core.size = sizeof(core);
+    core.flags = bp.flags;
+    core.address = bp.address;
+    core.end_address = bp.endAddress;
+    core.cond = bp.cond;
+    core.cond_reg = bp.condReg;
+    core.cond_value = bp.condValue;
+    m64p_error ret = m64p::Core.AgentDebugAddBreakpoint(&core);
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentDebugAddBreakpoint m64p::Core.AgentDebugAddBreakpoint()", ret);
+    }
+    bp.id = core.id;
+    bp.enabled = true;
+    bp.agent = true;
+    bp.hits = 0;
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentDebugRemoveBreakpoint(int id)
+{
+    REQUIRE_AGENT_DEBUG(DebugRemoveBreakpoint);
+    m64p_error ret = m64p::Core.AgentDebugRemoveBreakpoint(id);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentDebugRemoveBreakpoint m64p::Core.AgentDebugRemoveBreakpoint()", ret);
+}
+
+CORE_EXPORT bool CoreAgentDebugListBreakpoints(std::vector<CoreAgentBreakpoint>& list)
+{
+    REQUIRE_AGENT_DEBUG(DebugListBreakpoints);
+    // the core's list holds at most 128
+    std::vector<m64p_agent_breakpoint_v1> core(128);
+    core[0].size = sizeof(m64p_agent_breakpoint_v1);
+    unsigned int count = 0;
+    m64p_error ret = m64p::Core.AgentDebugListBreakpoints(core.data(), static_cast<unsigned int>(core.size()), &count);
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentDebugListBreakpoints m64p::Core.AgentDebugListBreakpoints()", ret);
+    }
+    list.clear();
+    for (unsigned int i = 0; i < count && i < core.size(); i++)
+    {
+        CoreAgentBreakpoint bp;
+        bp.id = core[i].id;
+        bp.flags = core[i].flags;
+        bp.address = core[i].address;
+        bp.endAddress = core[i].end_address;
+        bp.cond = core[i].cond;
+        bp.condReg = core[i].cond_reg;
+        bp.condValue = core[i].cond_value;
+        bp.enabled = core[i].enabled != 0;
+        bp.agent = core[i].agent != 0;
+        bp.hits = core[i].hits;
+        list.push_back(bp);
+    }
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentDebugReadHits(uint64_t first, uint32_t max, std::vector<CoreAgentHit>& hits)
+{
+    REQUIRE_AGENT_DEBUG(DebugReadHits);
+    std::vector<m64p_agent_hit_v1> core(max);
+    unsigned int count = 0;
+    m64p_error ret = m64p::Core.AgentDebugReadHits(first, core.data(), max, &count);
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentDebugReadHits m64p::Core.AgentDebugReadHits()", ret);
+    }
+    hits.clear();
+    hits.reserve(count);
+    for (unsigned int i = 0; i < count; i++)
+    {
+        const m64p_agent_hit_v1& in = core[i];
+        CoreAgentHit hit;
+        hit.number = in.number;
+        hit.id = in.id;
+        hit.kind = in.kind;
+        hit.pc = in.pc;
+        hit.ra = in.ra;
+        hit.sp = in.sp;
+        std::copy(std::begin(in.a), std::end(in.a), hit.a);
+        hit.v0 = in.v0;
+        hit.f0 = in.f0;
+        hit.address = in.address;
+        hit.value = in.value;
+        hit.accessSize = in.access_size;
+        hit.vi = in.vi;
+        hits.push_back(hit);
+    }
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentDebugGetState(CoreAgentDebugState& state)
+{
+    REQUIRE_AGENT_DEBUG(DebugGetState);
+    m64p_agent_debug_state_v1 core = {};
+    core.size = sizeof(core);
+    m64p_error ret = m64p::Core.AgentDebugGetState(&core);
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentDebugGetState m64p::Core.AgentDebugGetState()", ret);
+    }
+    state.enabled = core.enabled != 0;
+    state.active = core.active != 0;
+    state.stopped = core.stopped != 0;
+    state.stops = core.stops;
+    state.id = core.id;
+    state.kind = core.kind;
+    state.pc = core.pc;
+    state.delaySlot = core.delay_slot != 0;
+    state.address = core.address;
+    state.value = core.value;
+    state.accessSize = core.access_size;
+    state.hits = core.hits;
+    state.profiling = core.profiling != 0;
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentDebugContinue(int steps)
+{
+    REQUIRE_AGENT_DEBUG(DebugContinue);
+    m64p_error ret = m64p::Core.AgentDebugContinue(steps);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentDebugContinue m64p::Core.AgentDebugContinue()", ret);
+}
+
+CORE_EXPORT bool CoreAgentDebugBreak(void)
+{
+    REQUIRE_AGENT_DEBUG(DebugBreak);
+    m64p_error ret = m64p::Core.AgentDebugBreak();
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentDebugBreak m64p::Core.AgentDebugBreak()", ret);
+}
+
+CORE_EXPORT bool CoreAgentDebugGetRegisters(CoreAgentRegisters& regs)
+{
+    REQUIRE_AGENT_DEBUG(DebugGetRegisters);
+    m64p_agent_registers_v1 core = {};
+    core.size = sizeof(core);
+    m64p_error ret = m64p::Core.AgentDebugGetRegisters(&core);
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentDebugGetRegisters m64p::Core.AgentDebugGetRegisters()", ret);
+    }
+    regs.pc = core.pc;
+    regs.delaySlot = core.delay_slot != 0;
+    std::copy(std::begin(core.gpr), std::end(core.gpr), regs.gpr);
+    regs.hi = core.hi;
+    regs.lo = core.lo;
+    std::copy(std::begin(core.cp0), std::end(core.cp0), regs.cp0);
+    std::copy(std::begin(core.fpr_single), std::end(core.fpr_single), regs.fprSingle);
+    std::copy(std::begin(core.fpr_double), std::end(core.fpr_double), regs.fprDouble);
+    regs.fcr31 = core.fcr31;
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentDebugSetRegister(int reg, uint64_t value)
+{
+    REQUIRE_AGENT_DEBUG(DebugSetRegister);
+    m64p_error ret = m64p::Core.AgentDebugSetRegister(reg, value);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentDebugSetRegister m64p::Core.AgentDebugSetRegister()", ret);
+}
+
+CORE_EXPORT bool CoreAgentDebugProfile(bool on)
+{
+    REQUIRE_AGENT_DEBUG(DebugProfile);
+    m64p_error ret = m64p::Core.AgentDebugProfile(on ? 1 : 0);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentDebugProfile m64p::Core.AgentDebugProfile()", ret);
+}
+
+CORE_EXPORT bool CoreAgentDebugReadProfile(std::vector<CoreAgentCall>& calls, uint64_t& lost)
+{
+    REQUIRE_AGENT_DEBUG(DebugReadProfile);
+    // the core's profile holds at most 16384
+    std::vector<m64p_agent_call_v1> core(16384);
+    unsigned int count = 0;
+    m64p_error ret = m64p::Core.AgentDebugReadProfile(core.data(), static_cast<unsigned int>(core.size()), &count, &lost);
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentDebugReadProfile m64p::Core.AgentDebugReadProfile()", ret);
+    }
+    calls.clear();
+    calls.reserve(count);
+    for (unsigned int i = 0; i < count && i < core.size(); i++)
+    {
+        calls.push_back({core[i].target, core[i].site, core[i].count});
+    }
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentDebugDisassemble(uint32_t instruction, uint32_t pc, std::string& text)
+{
+    REQUIRE_AGENT_DEBUG(DebugDisassemble);
+    char buffer[256] = {};
+    m64p_error ret = m64p::Core.AgentDebugDisassemble(instruction, pc, buffer, sizeof(buffer));
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentDebugDisassemble m64p::Core.AgentDebugDisassemble()", ret);
+    }
+    text = buffer;
+    return true;
+}
+
 CORE_EXPORT bool CoreAgentSetCheat(const std::string& name, const std::vector<CoreAgentCheatCode>& codes)
 {
     if (!m64p::Core.IsHooked() || codes.empty())

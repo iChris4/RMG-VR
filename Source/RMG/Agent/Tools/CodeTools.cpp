@@ -417,6 +417,9 @@ ToolResult ListCodes(const ToolArgs& args)
 
 // ---- add_code, set_code_enabled, remove_code ----
 
+std::string AddCheatLines(const std::string& name, const std::vector<std::string>& lines, bool enable,
+                          const std::string& option);
+
 ToolResult AddCode(const ToolArgs& args)
 {
     RequireGame();
@@ -453,9 +456,15 @@ ToolResult AddCode(const ToolArgs& args)
     }
     const bool enable = args.GetBool("enabled", true);
     const std::string option = args.GetString("option");
+    return ToolResult::Text(AddCheatLines(name, lines, enable, option));
+}
 
+// Adds the parsed lines ("$name", fields, codes, options) to the user cheat file on the UI thread.
+std::string AddCheatLines(const std::string& name, const std::vector<std::string>& lines, bool enable,
+                          const std::string& option)
+{
     // by value: a job the UI runs after the call gave up must not use the call's variables
-    const std::string text = RunOnUiThread<std::string>(
+    return RunOnUiThread<std::string>(
         [name, lines, enable, option] {
             std::vector<CoreCheat> cheats = LoadCheats(true);
             for (const CoreCheat& cheat : cheats)
@@ -502,7 +511,6 @@ ToolResult AddCode(const ToolArgs& args)
             return result + ". The core applies the enabled codes at each VI.";
         },
         CODE_TIMEOUT);
-    return ToolResult::Text(text);
 }
 
 ToolResult SetCodeEnabled(const ToolArgs& args)
@@ -654,19 +662,8 @@ ToolResult SetTemporaryCode(const ToolArgs& args)
 }
 
 // ---- test_memory_write ----
+} // namespace
 
-struct Measure
-{
-    u64 frames = 0;
-    u64 vis = 0;
-    double seconds = 0;
-    bool hung = false;
-    bool cancelled = false;
-    std::optional<u32> draws;
-    std::string draws_note;
-};
-
-// Runs emulation for `settle` game frames, then measures `measure` frames.
 Measure RunMeasure(u32 settle, u32 measure, std::chrono::milliseconds hang)
 {
     Measure m;
@@ -749,6 +746,24 @@ std::string FormatMeasure(const Measure& m, const std::optional<Measure>& baseli
     return text;
 }
 
+std::string AddUserCode(const std::string& name, const std::vector<std::string>& lines, const std::string& note)
+{
+    RequireGame();
+    if (name.empty() || name.find('\n') != std::string::npos || name.find('"') != std::string::npos)
+    {
+        throw ToolError("name is one line without quotes.");
+    }
+    std::vector<std::string> all = {"$" + name};
+    if (!note.empty())
+    {
+        all.push_back("Note=" + note);
+    }
+    all.insert(all.end(), lines.begin(), lines.end());
+    return AddCheatLines(name, all, true, {});
+}
+
+namespace
+{
 ToolResult TestMemoryWrite(const ToolArgs& args)
 {
     const RdramInfo rdram = RequireRdram();

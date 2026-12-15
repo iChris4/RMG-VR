@@ -37,6 +37,8 @@ Server::Server()
     RegisterElementTools(m_registry);
     RegisterMemoryTools(m_registry);
     RegisterCodeTools(m_registry);
+    RegisterDebugTools(m_registry);
+    RegisterExperimentTools(m_registry);
 }
 
 Server::~Server() = default;
@@ -140,6 +142,7 @@ void Server::Stop()
     ClearAgentElements();
     ClearAgentMemory();
     ClearAgentCodes();
+    ClearAgentDebug();
     EmuThread::Get().Uninstall();
     m_stopping.store(false);
 
@@ -210,6 +213,7 @@ void Server::OnCoreStateChanged(int type, int value)
     if (type == 1 && value == 1)
     {
         ForgetAgentCodes();
+        ForgetAgentDebug();
     }
     {
         std::lock_guard lock(m_state_mutex);

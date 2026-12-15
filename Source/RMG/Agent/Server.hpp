@@ -121,6 +121,8 @@ void RegisterInputTools(ToolRegistry& registry);
 void RegisterElementTools(ToolRegistry& registry);
 void RegisterMemoryTools(ToolRegistry& registry);
 void RegisterCodeTools(ToolRegistry& registry);
+void RegisterDebugTools(ToolRegistry& registry);
+void RegisterExperimentTools(ToolRegistry& registry);
 
 // Drop what the agent set in the core when the server stops: its head pose and VR controller
 // inputs, the eye copies (VRTools.cpp), and its N64 controller inputs (InputTools.cpp).
@@ -138,6 +140,11 @@ void ClearAgentMemory();
 void ClearAgentCodes();
 // Forgets them when emulation stops: the core drops its cheats then. Any thread.
 void ForgetAgentCodes();
+// Removes the agent's breakpoints and traces, and puts the game back in the CPU emulator it ran in
+// (DebugTools.cpp).
+void ClearAgentDebug();
+// Forgets them when emulation stops (the core's debugger state goes with the game). Any thread.
+void ForgetAgentDebug();
 } // namespace Agent
 
 #endif // AGENT_SERVER_HPP
