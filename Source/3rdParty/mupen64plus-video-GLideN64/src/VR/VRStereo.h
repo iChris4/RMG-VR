@@ -211,7 +211,9 @@ private:
 	void _immersiveVertices(SPVertex * _vertices, u32 _count, bool _orthographic, const SPVertex * _billboardAnchor);
 	void _sceneVertices(SPVertex * _vertices, u32 _count, const GameProjection & _projection, bool _linearOnly);
 	void _flatVertices(SPVertex * _vertices, u32 _count, u8 _place, bool _offsets);
-	bool _flatMap(u8 _place, f32 _map[3][3]);
+	// _direct: at infinity from the eye even while a background is drawn in
+	// the picture first (a backdrop)
+	bool _flatMap(u8 _place, f32 _map[3][3], bool _direct = false);
 	void _updateMatrix();
 	void _finishedProjection(const f32 _m[4][4], GameProjection & _p) const;
 	static bool _sameCamera(const GameProjection & _a, const GameProjection & _b, f32 _lens, f32 _depth);
@@ -268,12 +270,17 @@ private:
 	CameraCount m_cameras[MaxCameras] = {};
 	u32 m_cameraCount = 0;
 	// Depth offsets B as read, by vertex count: per camera (A), the one most
-	// geometry has is the camera's own, that of unscaled objects.
-	struct DepthCount { f32 A, B; u32 vertices; };
+	// geometry has is the camera's own, that of unscaled objects. A finished
+	// matrix's B holds its object's scale (B = (m32 + A m33) / k, k read from
+	// the scaled rows): one read from a projection of its own is the camera's,
+	// however many vertices the objects have (Rayman 2 draws its level with a
+	// projection and its objects finished).
+	struct DepthCount { f32 A, B, k; u32 vertices; bool finished; };
 	static constexpr u32 MaxDepthCounts = 32;
 	DepthCount m_depthCounts[MaxDepthCounts] = {};
 	u32 m_depthCountSize = 0;
-	struct DepthReference { f32 A, B; };
+	// With the k read with that B: k B is the depth offset in clip units
+	struct DepthReference { f32 A, B, k; };
 	static constexpr u32 MaxDepthReferences = 4;
 	DepthReference m_depthReferences[MaxDepthReferences] = {};
 	u32 m_depthReferenceCount = 0;

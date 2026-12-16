@@ -33,7 +33,9 @@ enum {
 	VRAGENT_PLACE_SCREEN,       /* on the virtual screen */
 	VRAGENT_PLACE_BACKGROUND,   /* at infinity */
 	VRAGENT_PLACE_WHOLE_VIEW,   /* over the eye's whole view, as the game drew it */
-	VRAGENT_PLACE_HIDDEN
+	VRAGENT_PLACE_HIDDEN,
+	VRAGENT_PLACE_BACKDROP      /* at infinity, without the background mode's fill
+	                               around it (rules only) */
 };
 
 /* vr::Match: what of a signature a rule compares (kind and after_3d always) */
@@ -175,7 +177,7 @@ typedef int (*ptr_VRAgent_SetPreview)(int mode, const vragent_matcher *matchers,
  * file rules the session removes. Returns how many there are. */
 typedef int (*ptr_VRAgent_GetRules)(vragent_rule *rules, uint32_t max);
 /* An agent edit: the rule for exactly this signature asks for `placement`
- * (VRAGENT_PLACE_SCREEN, _BACKGROUND, _WHOLE_VIEW or _HIDDEN), or with
+ * (VRAGENT_PLACE_SCREEN, _BACKGROUND, _BACKDROP, _WHOLE_VIEW or _HIDDEN), or with
  * VRAGENT_PLACE_AUTO is removed. Applies to the next draws; nothing is saved. */
 typedef int (*ptr_VRAgent_SetRule)(const vragent_signature *signature, int match, int placement);
 /* Writes the rules in effect to the game's rules file; the edits become the file's. */

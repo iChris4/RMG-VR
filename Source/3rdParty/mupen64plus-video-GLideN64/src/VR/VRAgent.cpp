@@ -1,6 +1,7 @@
 #include "VRAgent.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <set>
 
@@ -12,6 +13,7 @@
 #include "Graphics/Context.h"
 #include "Graphics/Parameters.h"
 #include "Graphics/PixelBuffer.h"
+#include "Graphics/ShaderProgram.h"
 #include "VR/VRStereo.h"
 
 using namespace graphics;
@@ -409,6 +411,84 @@ void Agent::afterDraw()
 	++map.samples;
 }
 
+void Agent::backgroundWarped(bool _leftEye, f32 _width, f32 _height, const graphics::VRBackgroundParameters & _params)
+{
+	if (!m_map || m_mapState != VRAGENT_MAP_RECORDING || m_mapAddress == 0 ||
+		gDP.colorImage.address != m_mapAddress || m_mapWidth == 0 || m_mapHeight == 0)
+		return;
+	EyeMap & map = m_eyes[_leftEye ? 0 : 1];
+	const size_t count = static_cast<size_t>(m_mapWidth) * m_mapHeight;
+	if (!map.havePrevious || map.cells.size() != count)
+		return;   // nothing of the background was mapped
+
+	const auto start = std::chrono::steady_clock::now();
+	if (_width > 0.0f && _height > 0.0f) {
+		// The cells as the background drew them, in its picture; the warp's
+		// pixel q is in N64 pixels of the picture, as the map's cells are
+		const std::vector<u16> drawn = map.cells;
+		const f32 * e[3] = { _params.eye[0], _params.eye[1], _params.eye[2] };
+		const f32 * p = _params.project;
+		const f32 * t = _params.tangents;
+		const f32 * w = _params.window;
+		const f32 * tile = _params.tile;
+		const f32 toCellX = static_cast<f32>(m_mapWidth) / _width;
+		const f32 toCellY = static_cast<f32>(m_mapHeight) / _height;
+		// GLSL's mod
+		auto wrap = [](f32 _x, f32 _period) { return _x - _period * std::floor(_x / _period); };
+		for (u32 cy = 0; cy < m_mapHeight; ++cy) {
+			const f32 y = (static_cast<f32>(cy) + 0.5f) / toCellY;
+			for (u32 cx = 0; cx < m_mapWidth; ++cx) {
+				const f32 x = (static_cast<f32>(cx) + 0.5f) / toCellX;
+				const f32 d[3] = { e[0][0] * x + e[0][1] * y + e[0][2], e[1][0] * x + e[1][1] * y + e[1][2],
+					e[2][0] * x + e[2][1] * y + e[2][2] };
+				// Where the background shader takes this pixel from in the
+				// picture (VRBackgroundFragment): one period of a tile all
+				// around; else the window, and around it its nearest
+				// direction (the edge drawn out, the rows continued); Black has
+				// nothing there
+				const f32 front = -d[2];
+				f32 sx, sy;
+				if (_params.mode == 4) {
+					const f32 yaw = std::atan2(d[0], front);
+					const f32 pitch = std::atan2(d[1], std::hypot(d[0], d[2]));
+					sx = yaw * tile[2] + p[1];
+					sy = pitch * tile[3] + p[3];
+					f32 base = 0.5f * (w[0] + w[2]) - 0.5f * tile[0];
+					sx = base + wrap(sx - base, tile[0]);
+					if (tile[1] > 0.0f) {
+						base = 0.5f * (w[1] + w[3]) - 0.5f * tile[1];
+						sy = base + wrap(sy - base, tile[1]);
+					} else {
+						sy = std::min(std::max(sy, w[1] + 0.5f), w[3] - 0.5f);
+					}
+				} else if (front > 1e-6f && d[0] / front >= t[0] && d[0] / front <= t[1] && d[1] / front >= t[2] &&
+					d[1] / front <= t[3]) {
+					sx = d[0] / front * p[0] + p[1];
+					sy = d[1] / front * p[2] + p[3];
+				} else if (_params.mode == 0) {
+					map.cells[static_cast<size_t>(cy) * m_mapWidth + cx] = 0;
+					continue;
+				} else {
+					const f32 yaw = std::atan2(d[0], front);
+					const f32 pitch = std::atan2(d[1], std::hypot(d[0], d[2]));
+					const f32 yawc = std::min(std::max(yaw, std::atan(t[0])), std::atan(t[1]));
+					const f32 ty = std::min(std::max(std::tan(pitch) / std::cos(yawc), t[2]), t[3]);
+					sx = std::tan(yawc) * p[0] + p[1];
+					sy = ty * p[2] + p[3];
+				}
+				sx *= toCellX;
+				sy *= toCellY;
+				const u32 ix = static_cast<u32>(std::min(std::max(sx, 0.0f), static_cast<f32>(m_mapWidth - 1)));
+				const u32 iy = static_cast<u32>(std::min(std::max(sy, 0.0f), static_cast<f32>(m_mapHeight - 1)));
+				map.cells[static_cast<size_t>(cy) * m_mapWidth + cx] = drawn[static_cast<size_t>(iy) * m_mapWidth + ix];
+			}
+		}
+	}
+	_sample(map, -1);
+	map.time += std::chrono::steady_clock::now() - start;
+	++map.samples;
+}
+
 void Agent::presented(u32 _address, u64 _frameId)
 {
 	if (!m_map || m_mapState != VRAGENT_MAP_RECORDING || m_mapAddress == 0 || _address != m_mapAddress ||
@@ -598,7 +678,7 @@ EXPORT int CALL VRAgent_SetRuleEx(const vragent_signature * _signature, int _mat
 	vr::Signature signature;
 	if (_signature == nullptr || !vr::_toSignature(*_signature, signature) ||
 		_match < VRAGENT_MATCH_TEXTURE_COMBINER || _match > VRAGENT_MATCH_COMBINER ||
-		_placement == VRAGENT_PLACE_SCENE || _placement < VRAGENT_PLACE_AUTO || _placement > VRAGENT_PLACE_HIDDEN ||
+		_placement == VRAGENT_PLACE_SCENE || _placement < VRAGENT_PLACE_AUTO || _placement > VRAGENT_PLACE_BACKDROP ||
 		_depth < VRAGENT_DEPTH_ANY || _depth > VRAGENT_DEPTH_OFF)
 		return VRAGENT_ERROR_INPUT;
 	elements.agentSetRule(signature, static_cast<vr::Match>(_match), static_cast<vr::Placement>(_placement),

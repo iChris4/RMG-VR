@@ -64,6 +64,8 @@ enum class Placement : u8
 	Background,   // at infinity
 	WholeView,    // over the eye's whole view, as the game drew it
 	Hidden,
+	Backdrop,     // at infinity, only what the game drew: the background mode
+	              // does not fill the view around it (a title screen's picture)
 };
 
 enum class Match : u8 { TextureCombiner = 0, Texture, Combiner, Count };
