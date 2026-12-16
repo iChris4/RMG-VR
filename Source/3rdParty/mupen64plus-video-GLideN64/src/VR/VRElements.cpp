@@ -68,6 +68,7 @@ const char * _placementName(Placement _placement)
 	case Placement::Background: return "Background";
 	case Placement::WholeView: return "WholeView";
 	case Placement::Hidden: return "Hidden";
+	case Placement::Backdrop: return "Backdrop";
 	default: return "Auto";
 	}
 }
@@ -80,6 +81,7 @@ const char * _placementText(Placement _placement)
 	case Placement::Background: return "background";
 	case Placement::WholeView: return "whole view";
 	case Placement::Hidden: return "hidden";
+	case Placement::Backdrop: return "backdrop";
 	default: return "auto";
 	}
 }
@@ -179,11 +181,12 @@ bool _parse(const std::string & _name, T _count, const char * (*_nameOf)(T), T &
 }
 
 ElementKind _kindCount() { return static_cast<ElementKind>(static_cast<u32>(ElementKind::FillRect) + 1); }
-Placement _placementCount() { return static_cast<Placement>(static_cast<u32>(Placement::Hidden) + 1); }
+Placement _placementCount() { return static_cast<Placement>(static_cast<u32>(Placement::Backdrop) + 1); }
 
 // Placements a rule can ask for, in the order the picker steps through them
 const Placement s_rulePlacements[] = {
-	Placement::Auto, Placement::Screen, Placement::Background, Placement::WholeView, Placement::Hidden
+	Placement::Auto, Placement::Screen, Placement::Background, Placement::Backdrop, Placement::WholeView,
+	Placement::Hidden
 };
 constexpr int RulePlacementCount = static_cast<int>(sizeof(s_rulePlacements) / sizeof(s_rulePlacements[0]));
 

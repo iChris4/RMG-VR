@@ -288,17 +288,19 @@ void Stereo::_countDepth(u32 _count)
 	const f32 A = m_read.A, B = m_read.B;
 	for (u32 i = 0; i < m_depthCountSize; ++i) {
 		DepthCount & entry = m_depthCounts[i];
-		if (std::fabs(entry.A - A) <= 1e-3f * std::fabs(A) + 1e-6f && std::fabs(entry.B - B) <= 0.01f * std::fabs(B)) {
+		if (entry.finished == m_finishedMatrix && std::fabs(entry.A - A) <= 1e-3f * std::fabs(A) + 1e-6f &&
+			std::fabs(entry.B - B) <= 0.01f * std::fabs(B)) {
 			entry.vertices += _count;
 			return;
 		}
 	}
 	if (m_depthCountSize < MaxDepthCounts)
-		m_depthCounts[m_depthCountSize++] = { A, B, _count };
+		m_depthCounts[m_depthCountSize++] = { A, B, m_read.k, _count, m_finishedMatrix };
 }
 
 // After a frame with 3D: each camera's depth offset, the B most vertices were
-// drawn with, and the scene's camera, the one most was drawn with.
+// drawn with (from a projection of its own when there is one), and the
+// scene's camera, the one most was drawn with.
 void Stereo::_takeReferences()
 {
 	m_depthReferenceCount = 0;
@@ -308,11 +310,13 @@ void Stereo::_takeReferences()
 		for (u32 j = 0; j < m_depthCountSize && best; ++j) {
 			const DepthCount & other = m_depthCounts[j];
 			if (j != i && std::fabs(other.A - entry.A) <= 1e-3f * std::fabs(entry.A) + 1e-6f &&
-				(other.vertices > entry.vertices || (other.vertices == entry.vertices && j < i)))
+				((entry.finished && !other.finished) ||
+				 (entry.finished == other.finished &&
+				  (other.vertices > entry.vertices || (other.vertices == entry.vertices && j < i)))))
 				best = false;
 		}
 		if (best && m_depthReferenceCount < MaxDepthReferences)
-			m_depthReferences[m_depthReferenceCount++] = { entry.A, entry.B };
+			m_depthReferences[m_depthReferenceCount++] = { entry.A, entry.B, entry.k };
 	}
 
 	u32 most = 0;
@@ -325,7 +329,10 @@ void Stereo::_takeReferences()
 	m_reference.B = 0.0f;
 	for (u32 i = 0; i < m_depthReferenceCount; ++i) {
 		if (std::fabs(m_reference.A - m_depthReferences[i].A) <= 1e-3f * std::fabs(m_reference.A) + 1e-6f) {
+			// the camera read first may be a finished matrix's, its k scaled
+			// by its object: k B stays the scene's depth offset
 			m_reference.B = m_depthReferences[i].B;
+			m_reference.k = m_depthReferences[i].k;
 			break;
 		}
 	}
@@ -542,17 +549,19 @@ Stereo::RectPlacement Stereo::_placeRect(RectVertex * _vertices, u32 _count, con
 		: (automatic == RectPlacement::Hidden ? Placement::Hidden
 		: (automatic == RectPlacement::Scene ? Placement::Scene : Placement::WholeView)));
 	RectPlacement placement = automatic;
+	bool backdrop = false;
 	switch (Elements::get().draw(_textured ? ElementKind::TexRect : ElementKind::FillRect, overlay, m_eye == Eye::Left,
 		automaticPlacement, bounds, _count)) {
 	case Placement::Screen: placement = RectPlacement::Panel; break;
 	case Placement::Background: placement = RectPlacement::Infinity; break;
+	case Placement::Backdrop: placement = RectPlacement::Infinity; backdrop = true; break;
 	case Placement::WholeView: placement = RectPlacement::Unchanged; break;
 	case Placement::Hidden: placement = RectPlacement::Hidden; break;
 	default: break;
 	}
 	if (placement != RectPlacement::Panel && placement != RectPlacement::Infinity && placement != RectPlacement::Scene)
 		return placement;
-	if (placement == RectPlacement::Infinity && _pictureBackground()) {
+	if (placement == RectPlacement::Infinity && !backdrop && _pictureBackground()) {
 		// In the picture first, where the game drew it. Black strips at its
 		// edges (Paper Mario's border) are not part of the background: the
 		// eye sees past them.
@@ -710,10 +719,14 @@ bool Stereo::placeTriangles(SPVertex * _vertices, u32 _vertexCount, const u16 * 
 		return false;
 
 	// Placed again from the game's positions: all three placements are
-	// linear maps of the game's clip position (see _flatMap)
-	u8 target = rule == Placement::Screen ? place::Panel : (rule == Placement::Background ? place::Infinity : place::WholeView);
+	// linear maps of the game's clip position (see _flatMap). A backdrop is
+	// at infinity from the eye, not in the picture a background is drawn in
+	// first: those placed there automatically are placed again too.
+	const bool backdrop = rule == Placement::Backdrop;
+	u8 target = rule == Placement::Screen ? place::Panel :
+		(rule == Placement::Background || backdrop ? place::Infinity : place::WholeView);
 	f32 m[3][3];
-	if (target == place::Infinity && !_flatMap(target, m))
+	if (target == place::Infinity && !_flatMap(target, m, backdrop))
 		target = place::WholeView;   // no scene seen yet: where the game drew it
 	if (target == place::Panel)
 		_flatMap(target, m);
@@ -722,7 +735,7 @@ bool Stereo::placeTriangles(SPVertex * _vertices, u32 _vertexCount, const u16 * 
 	s_placed.assign(_vertices, _vertices + _vertexCount);
 	for (u32 i = 0; i < _elementCount; ++i) {
 		SPVertex & vtx = s_placed[index(i)];
-		if (vtx.vrKind == 0 || vtx.vrPlace == target || vtx.modify != 0)
+		if (vtx.vrKind == 0 || (vtx.vrPlace == target && !backdrop) || vtx.modify != 0)
 			continue;
 		const f32 x = vtx.vrClip[0], y = vtx.vrClip[1], z = vtx.vrClip[2], w = vtx.vrClip[3];
 		const f32 x2 = x * m[0][0] + y * m[1][0] + w * m[2][0];
@@ -1060,9 +1073,9 @@ void Stereo::_flatVertices(SPVertex * _vertices, u32 _count, u8 _place, bool _of
 // game camera saw there. Both are affine in NDC, so in the game's clip
 // position (x, y, w) the map is linear:
 //   eye = x m[0] + y m[1] + w m[2],  m[2] = f(0, 0), m[0] = f(1, 0) - f(0, 0), m[1] = f(0, 1) - f(0, 0)
-bool Stereo::_flatMap(u8 _place, f32 _map[3][3])
+bool Stereo::_flatMap(u8 _place, f32 _map[3][3], bool _direct)
 {
-	if (_place == place::Infinity && _pictureBackground()) {
+	if (_place == place::Infinity && !_direct && _pictureBackground()) {
 		// In the picture first, where the game drew it (see finishBackground)
 		if (!m_eyeTransformValid)
 			_updateEyeTransform();
@@ -1229,6 +1242,8 @@ void Stereo::_warpBackground()
 		}
 	}
 	const bool warped = Background::get().warp(pBuffer, params);
+	if (warped)
+		Agent::get().backgroundWarped(m_eye == Eye::Left, width, height, params);
 	if (Presenter::get().tracing() && m_eye == Eye::Left)
 		Presenter::get().trace("   background %.0f,%.0f - %.0f,%.0f in %08x: %s, mode %d, period %.1f x %.1f", b[0], b[1],
 			b[2], b[3], m_backgroundAddress, warped ? "warped" : "left as drawn", params.mode,

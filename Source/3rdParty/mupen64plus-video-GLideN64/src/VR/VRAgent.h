@@ -26,7 +26,7 @@
 #include "VR/VRElements.h"
 
 struct CachedTexture;
-namespace graphics { class PixelReadBuffer; }
+namespace graphics { class PixelReadBuffer; struct VRBackgroundParameters; }
 
 namespace vr {
 
@@ -56,6 +56,12 @@ public:
 	void noteDraw(bool _leftEye, bool _drawn);
 	// GraphicsDrawer, after the GL draw of a batch.
 	void afterDraw();
+	// Stereo::_warpBackground drew this walk's background back over its
+	// picture (_width x _height N64 pixels), seen at infinity from the eye: each
+	// cell takes the draw that was on top where the warp takes its colour from
+	// (around the window: its edge or row, none in the Black mode), and the
+	// warped picture is what the next draw is compared with.
+	void backgroundWarped(bool _leftEye, f32 _width, f32 _height, const graphics::VRBackgroundParameters & _params);
 	// Presenter::present: a picture is shown.
 	void presented(u32 _address, u64 _frameId);
 
