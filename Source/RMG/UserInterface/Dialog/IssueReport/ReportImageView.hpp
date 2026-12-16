@@ -50,12 +50,16 @@ class ReportImageView : public QWidget
 
     QSize sizeHint() const override;
 
+    // StepRequested's delta for Home and End
+    static constexpr int STEP_ALL = 1000000;
+
   signals:
     void PointPinned(QPointF point);
     void BoxPinned(QPointF from, QPointF to);
     void PinSelected(int number);
     void PinRemoveRequested(int number);
-    // -1 the previous picture, 1 the next
+    // pictures to go back (negative) or forward: Left/Right 1, Page Up/Down 10, Home/End all of them
+    // (STEP_ALL)
     void StepRequested(int delta);
 
   protected:

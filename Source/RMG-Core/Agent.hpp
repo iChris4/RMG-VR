@@ -28,8 +28,10 @@ bool CoreHasAgent(void);
 // paused (1) and before the video plugin presents a picture (2)
 bool CoreAgentSetTick(void (*tick)(void* context, int point), void* context);
 
-// VIs and presented frames since the core started
-bool CoreAgentGetCounters(uint64_t& vis, uint64_t& frames);
+// VIs and presented frames since the core started; `loads`: the
+// savestates loaded and resets asked for since then, `saves`: the
+// savestates saved (0 with an older core)
+bool CoreAgentGetCounters(uint64_t& vis, uint64_t& frames, uint64_t* loads = nullptr, uint64_t* saves = nullptr);
 
 // the picture in the emulator window as top-down RGB rows;
 // emulation thread only (from the tick)
@@ -47,6 +49,27 @@ bool CoreAdvanceFrame(void);
 // signed bytes from bit 16), merged after the input plugin and the
 // VR controllers; inactive removes it
 bool CoreAgentSetPad(int port, bool active, uint32_t keys);
+
+// what a controller answers at one controller command of the game (status,
+// read, pak access), after the input plugin, the VR controllers and the
+// agent's controller
+struct CoreAgentInput
+{
+    int port = 1;      // 1 to 4
+    uint32_t keys = 0; // BUTTONS layout, as CoreAgentSetPad
+    bool plugged = false;
+    uint64_t vi = 0;    // CoreAgentGetCounters' vis
+    uint64_t loads = 0; // CoreAgentGetCounters' loads
+    uint64_t saves = 0; // CoreAgentGetCounters' saves
+};
+
+// returns whether the core has the input hook (issue report recordings)
+bool CoreHasAgentInputHook(void);
+
+// sets (nullptr: removes) the hook the core calls on the emulation thread at
+// each controller command; it may change keys and plugged. Once this
+// returns, the previous hook is not running. Not from the hook.
+bool CoreAgentSetInputHook(void (*hook)(void* context, CoreAgentInput& input), void* context);
 
 // RDRAM (the core's Agent_*Memory functions)
 
@@ -300,8 +323,11 @@ bool CoreAgentGetVRInfo(CoreAgentVRInfo& info);
 bool CoreAgentSetEyeCapture(int seconds);
 
 // the last copied picture of an eye (0 left, 1 right) as RGB, the bytes
-// stored in the eye image; emulation thread only (from the tick)
-bool CoreAgentReadEye(int eye, CoreAgentEyePicture& picture);
+// stored in the eye image; emulation thread only (from the tick).
+// maxWidth > 0: scaled down to at most that width on the GPU when the core
+// can (CoreHasAgentScaledEye), so that little is read back
+bool CoreAgentReadEye(int eye, CoreAgentEyePicture& picture, int maxWidth = 0);
+bool CoreHasAgentScaledEye(void);
 
 // The video plugin's VR element functions (GLideN64's VR/VRAgentApi.h):
 // captures of the draws placed in the headset's pictures, previews that

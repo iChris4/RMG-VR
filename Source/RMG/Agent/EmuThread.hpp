@@ -79,6 +79,12 @@ class EmuThread final
         return future.get();
     }
 
+    // Runs `job` at the next tick of the kind `when` asks for, without waiting for it: from the
+    // emulation thread too (an input hook). Dropped when the tick is not installed, or removed first.
+    void Queue(std::function<void()> job, When when = When::AnyTick);
+    // In a job: the point of the tick running it (a Picture job runs before a present, or paused).
+    static Point CurrentPoint();
+
     // Calls `hook` on the emulation thread after each VI (not while paused), before the queued
     // jobs; nullptr removes it. One hook at a time: the last one set wins. Once this returns, the
     // previous hook may still be finishing a call. The hook must be quick and must not throw.

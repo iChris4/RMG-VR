@@ -97,6 +97,29 @@ std::chrono::steady_clock::time_point EmuThread::GetLastTickTime() const
     return std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(m_last_tick.load()));
 }
 
+namespace
+{
+// the point of the tick running on this thread
+thread_local EmuThread::Point t_point = EmuThread::Point::AfterVI;
+} // namespace
+
+EmuThread::Point EmuThread::CurrentPoint()
+{
+    return t_point;
+}
+
+void EmuThread::Queue(std::function<void()> job, When when)
+{
+    if (!m_installed.load())
+    {
+        return;
+    }
+    auto entry = std::make_shared<Entry>();
+    entry->run = std::move(job);
+    entry->when = when;
+    Post(entry);
+}
+
 void EmuThread::Post(const std::shared_ptr<Entry>& entry)
 {
     std::lock_guard lock(m_mutex);
@@ -107,6 +130,7 @@ void EmuThread::Tick(void* context, int point)
 {
     EmuThread* thread = static_cast<EmuThread*>(context);
     const Point where = static_cast<Point>(point);
+    t_point = where;
     if (where != Point::BeforeSwap)
     {
         thread->m_last_tick.store(std::chrono::steady_clock::now().time_since_epoch().count());

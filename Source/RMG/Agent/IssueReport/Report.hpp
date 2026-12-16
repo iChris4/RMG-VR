@@ -57,6 +57,9 @@ struct Pin
     float u2 = 0.0f;
     float v2 = 0.0f;
     std::string note;
+    // on this frame of the recording (recording/frames/, eye 0) rather than the report's picture: no draw
+    // (the draw map is the report picture's); -1: the report's picture
+    std::int64_t frame = -1;
     // the draw on top at the point (a box: its centre) in the eye's draw map: its index in the captured
     // picture (-1: none, or no map), its draw line and its element
     std::int64_t draw = -1;

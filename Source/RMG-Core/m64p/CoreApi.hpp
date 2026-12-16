@@ -25,16 +25,31 @@ typedef int        (*ptr_VR_GetState)(void);
 
 // the core's agent functions (api/m64p_agent.h), for the Agent Server
 typedef void (*ptr_Agent_Tick)(void* context, int point);
-struct m64p_agent_counters_v1
+// an older core fills the fields before loads
+struct m64p_agent_counters_v2
 {
     unsigned int size;
     uint64_t vis;
     uint64_t frames;
+    uint64_t loads;
+    uint64_t saves;
 };
 typedef m64p_error (*ptr_Agent_SetTick)(ptr_Agent_Tick tick, void* context);
-typedef m64p_error (*ptr_Agent_GetCounters)(m64p_agent_counters_v1* counters);
+typedef m64p_error (*ptr_Agent_GetCounters)(m64p_agent_counters_v2* counters);
 typedef m64p_error (*ptr_Agent_ReadScreen)(void* pixels, int* width, int* height);
 typedef m64p_error (*ptr_Agent_SetPad)(int control_id, int active, uint32_t keys);
+struct m64p_agent_input_v1
+{
+    unsigned int size;
+    int control_id;
+    uint32_t keys;
+    int plugged;
+    uint64_t vi;
+    uint64_t loads;
+    uint64_t saves;
+};
+typedef void (*ptr_Agent_InputHook)(void* context, m64p_agent_input_v1* input);
+typedef m64p_error (*ptr_Agent_SetInputHook)(ptr_Agent_InputHook hook, void* context);
 struct m64p_agent_memory_info_v1
 {
     unsigned int size;
@@ -170,6 +185,8 @@ typedef m64p_error (*ptr_Agent_SetVRHands)(const m64p_agent_hands_v1* hands);
 typedef m64p_error (*ptr_Agent_GetVRInfo)(m64p_agent_vr_info_v1* info);
 typedef m64p_error (*ptr_Agent_SetEyeCapture)(int seconds);
 typedef m64p_error (*ptr_Agent_ReadEye)(int eye, void* pixels, size_t size, m64p_agent_eye_info_v1* info);
+typedef m64p_error (*ptr_Agent_ReadEyeScaled)(int eye, int max_width, void* pixels, size_t size,
+                                              m64p_agent_eye_info_v1* info);
 
 namespace m64p
 {
@@ -239,6 +256,9 @@ class CoreApi
     ptr_Agent_GetVRInfo AgentGetVRInfo;
     ptr_Agent_SetEyeCapture AgentSetEyeCapture;
     ptr_Agent_ReadEye AgentReadEye;
+    // issue report recordings: optional too (an older core)
+    ptr_Agent_SetInputHook AgentSetInputHook;
+    ptr_Agent_ReadEyeScaled AgentReadEyeScaled;
 
   private:
     bool hooked = false;

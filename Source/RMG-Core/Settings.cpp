@@ -543,6 +543,9 @@ static l_Setting get_setting(SettingsID settingId)
     case SettingsID::KeyBinding_IssueReport:
         setting = {SETTING_SECTION_KEYBIND, "IssueReport", std::string("F6")};
         break;
+    case SettingsID::KeyBinding_RecordIssue:
+        setting = {SETTING_SECTION_KEYBIND, "RecordIssue", std::string("Shift+F6")};
+        break;
     case SettingsID::KeyBinding_SaveStateSlot0:
         setting = {SETTING_SECTION_KEYBIND, "SaveStateSlot0", std::string("Ctrl+0")};
         break;

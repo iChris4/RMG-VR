@@ -893,6 +893,9 @@ void MainWindow::updateActions(bool inEmulation, bool isPaused)
         "&Issue Report...\t" + QKeySequence(keyBinding).toString(QKeySequence::NativeText));
     this->action_IssueReport_Hotkey->setShortcut(QKeySequence(keyBinding));
     this->action_IssueReport_Hotkey->setEnabled(inEmulation);
+    keyBinding = QString::fromStdString(CoreSettingsGetStringValue(SettingsID::KeyBinding_RecordIssue));
+    this->action_RecordIssue_Hotkey->setShortcut(QKeySequence(keyBinding));
+    this->action_RecordIssue_Hotkey->setEnabled(inEmulation);
     keyBinding = QString::fromStdString(CoreSettingsGetStringValue(SettingsID::KeyBinding_LimitFPS));
     this->action_System_LimitFPS->setEnabled(inEmulation && !CoreHasInitNetplay());
     this->action_System_LimitFPS->setShortcut(QKeySequence(keyBinding));
@@ -1153,6 +1156,9 @@ void MainWindow::initializeActions(void)
     // Issue Report's hotkey (System > Issue Report shows it)
     this->action_IssueReport_Hotkey = new QAction(this);
     this->action_IssueReport_Hotkey->setEnabled(false);
+    // Record Issue's hotkey (the window's Record button)
+    this->action_RecordIssue_Hotkey = new QAction(this);
+    this->action_RecordIssue_Hotkey->setEnabled(false);
 
     // because these are hotkey exclusive actions,
     // we only have to add them once
@@ -1160,6 +1166,7 @@ void MainWindow::initializeActions(void)
     this->addAction(this->action_Audio_DecreaseVolume);
     this->addAction(this->action_Audio_ToggleVolumeMute);
     this->addAction(this->action_IssueReport_Hotkey);
+    this->addAction(this->action_RecordIssue_Hotkey);
 }
 
 
@@ -1302,6 +1309,7 @@ void MainWindow::connectActionSignals(void)
     connect(this->action_System_VRRecenter, &QAction::triggered, this, &MainWindow::on_Action_System_VRRecenter);
     connect(this->action_System_IssueReport, &QAction::triggered, this, &MainWindow::on_Action_System_IssueReport);
     connect(this->action_IssueReport_Hotkey, &QAction::triggered, this, &MainWindow::on_Action_IssueReport_Hotkey);
+    connect(this->action_RecordIssue_Hotkey, &QAction::triggered, this, &MainWindow::on_Action_RecordIssue_Hotkey);
     connect(this->action_System_LimitFPS, &QAction::triggered, this, &MainWindow::on_Action_System_LimitFPS);
     connect(this->action_System_SaveState, &QAction::triggered, this, &MainWindow::on_Action_System_SaveState);
     connect(this->action_System_SaveAs, &QAction::triggered, this, &MainWindow::on_Action_System_SaveAs);
@@ -1909,6 +1917,18 @@ void MainWindow::on_Action_IssueReport_Hotkey(void)
         return;
     }
     window->OpenAndCapture();
+}
+
+void MainWindow::on_Action_RecordIssue_Hotkey(void)
+{
+    Dialog::IssueReportWindow* window = this->getIssueReportWindow();
+    // in the headset: the first press records, the second saves the report at once (notes later)
+    if (IssueReport::IsVRSessionShowingPictures() && !window->isActiveWindow())
+    {
+        window->ToggleQuickRecording();
+        return;
+    }
+    window->ToggleRecording();
 }
 
 void MainWindow::on_Action_System_LimitFPS(void)

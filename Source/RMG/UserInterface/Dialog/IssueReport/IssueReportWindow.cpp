@@ -13,6 +13,7 @@
 
 #include <RMG-Core/Emulation.hpp>
 #include <RMG-Core/RomSettings.hpp>
+#include <RMG-Core/Settings.hpp>
 #include <RMG-Core/Version.hpp>
 
 #include <QAction>
@@ -33,6 +34,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -41,6 +43,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 using namespace UserInterface::Dialog;
 
@@ -103,6 +106,13 @@ std::string RunningMd5(void)
     return settings.MD5;
 }
 
+// the Record Issue hotkey, as set in Settings > Hotkeys
+QString RecordKeyText(void)
+{
+    const QString key = QString::fromStdString(CoreSettingsGetStringValue(SettingsID::KeyBinding_RecordIssue));
+    return key.isEmpty() ? QObject::tr("the Record Issue hotkey") : key;
+}
+
 QString StatusText(const IssueReport::Report& report)
 {
     QString text = QString::fromUtf8(IssueReport::GetStatusName(report.status));
@@ -123,11 +133,22 @@ IssueReportWindow::IssueReportWindow(Actions actions, QWidget* parent) : QWidget
     this->refreshReports();
     this->updateButtons();
     this->resize(1280, 760);
+    this->recordTimer->start();
 }
 
 IssueReportWindow::~IssueReportWindow(void)
 {
+    // a drawing of frames stops (the frames so far stay)
+    this->stopFrames.store(true);
+    if (this->framesThread.joinable())
+    {
+        this->framesThread.join();
+    }
     this->joinThread();
+    if (!this->playbackTitle.isEmpty())
+    {
+        IssueReport::StopPlayback();
+    }
     if (this->capture && !this->saved)
     {
         IssueReport::DiscardCapture(*this->capture);
@@ -147,11 +168,21 @@ void IssueReportWindow::createWidgets(void)
     this->captureButton->setToolTip(tr("Pauses the game and captures the frame shown: a savestate, the picture (each "
                                        "eye in VR), the picture's draws and which one is on top where, the settings "
                                        "and the log."));
-    this->statusLabel = new QLabel(tr("Start a game, then press New Capture (or F6) where something looks wrong."),
+    this->recordButton = new QPushButton(tr("Record"), reportTab);
+    this->recordButton->setToolTip(
+        tr("Records the controllers from a new savestate while you play (up to %1 s): play to where the issue shows, "
+           "then Stop Recording (or %2 again). The report keeps the recording: its frames come before the report's "
+           "picture, one by one, and you can pin them.")
+            .arg(IssueReport::MAX_RECORDING_SECONDS)
+            .arg(RecordKeyText()));
+    this->statusLabel = new QLabel(tr("Start a game, then press New Capture (or F6) where something looks wrong, or "
+                                      "Record (%1) a moment before it shows.")
+                                       .arg(RecordKeyText()),
                                    reportTab);
     this->statusLabel->setWordWrap(true);
     this->statusLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     topRow->addWidget(this->captureButton);
+    topRow->addWidget(this->recordButton);
     topRow->addWidget(this->statusLabel, 1);
     reportLayout->addLayout(topRow);
 
@@ -167,8 +198,48 @@ void IssueReportWindow::createWidgets(void)
     this->view = new ReportImageView(pictureSide);
     this->view->SetPlaceholder(tr("No capture yet."));
     pictureLayout->addWidget(this->view, 1);
+
+    // the timeline: the recording's frames, then the report's pictures
+    QHBoxLayout* navigationRow = new QHBoxLayout();
+    const auto makeStepButton = [pictureSide](const QString& text, const QString& tip) {
+        QPushButton* button = new QPushButton(text, pictureSide);
+        button->setToolTip(tip);
+        // the picture keeps the keyboard (Left, Right...)
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setMaximumWidth(button->fontMetrics().horizontalAdvance(QStringLiteral(">>|")) + 24);
+        return button;
+    };
+    this->firstButton = makeStepButton(QStringLiteral("|<"), tr("The first picture (Home)"));
+    this->backButton = makeStepButton(QStringLiteral("<<"), tr("10 pictures back (Page Up)"));
+    this->previousButton = makeStepButton(QStringLiteral("<"), tr("The previous picture (Left)"));
+    this->slider = new QSlider(Qt::Horizontal, pictureSide);
+    this->slider->setPageStep(10);
+    this->slider->setFocusPolicy(Qt::NoFocus);
+    this->nextButton = makeStepButton(QStringLiteral(">"), tr("The next picture (Right)"));
+    this->forwardButton = makeStepButton(QStringLiteral(">>"), tr("10 pictures forward (Page Down)"));
+    this->lastButton = makeStepButton(QStringLiteral(">|"), tr("The last picture (End)"));
+    navigationRow->addWidget(this->firstButton);
+    navigationRow->addWidget(this->backButton);
+    navigationRow->addWidget(this->previousButton);
+    navigationRow->addWidget(this->slider, 1);
+    navigationRow->addWidget(this->nextButton);
+    navigationRow->addWidget(this->forwardButton);
+    navigationRow->addWidget(this->lastButton);
+    pictureLayout->addLayout(navigationRow);
+    QHBoxLayout* positionRow = new QHBoxLayout();
+    this->positionLabel = new QLabel(pictureSide);
+    this->framesStatus = new QLabel(pictureSide);
+    this->framesStatus->setWordWrap(true);
+    this->framesStatus->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    this->framesButton = new QPushButton(tr("Draw Frames"), pictureSide);
+    positionRow->addWidget(this->positionLabel, 1);
+    positionRow->addWidget(this->framesStatus, 2);
+    positionRow->addWidget(this->framesButton);
+    pictureLayout->addLayout(positionRow);
+
     QLabel* hint = new QLabel(tr("Click to pin a point, drag to pin a box. Click a pin to see its draw tinted, right "
-                                 "click to remove it. Left and Right switch the eye."),
+                                 "click to remove it. Left and Right step through the pictures (a recording's frames, "
+                                 "then each eye's), Page Up and Page Down 10 at a time, Home and End to the ends."),
                               pictureSide);
     hint->setWordWrap(true);
     pictureLayout->addWidget(hint);
@@ -268,6 +339,10 @@ void IssueReportWindow::createWidgets(void)
     this->loadStateButton = new QPushButton(tr("Load State"), listTab);
     this->loadStateButton->setToolTip(tr("Loads the report's savestate and steps to its picture (paused). Starts the "
                                          "report's game from the ROM browser when another one, or none, runs."));
+    this->playRecordingButton = new QPushButton(tr("Play Recording"), listTab);
+    this->playRecordingButton->setToolTip(tr("Plays the report's recording from its start savestate, as it was played "
+                                             "(the game pauses at its end). Starts the report's game from the ROM "
+                                             "browser when another one, or none, runs."));
     this->fixedButton = new QPushButton(tr("Fixed"), listTab);
     this->fixedButton->setToolTip(tr("You tried the fix: the issue is gone (the status becomes confirmed)."));
     this->stillThereButton = new QPushButton(tr("Still There..."), listTab);
@@ -277,6 +352,7 @@ void IssueReportWindow::createWidgets(void)
     QPushButton* openAll = new QPushButton(tr("Open Reports Folder"), listTab);
     listButtons->addWidget(this->addNotesButton);
     listButtons->addWidget(this->loadStateButton);
+    listButtons->addWidget(this->playRecordingButton);
     listButtons->addWidget(this->fixedButton);
     listButtons->addWidget(this->stillThereButton);
     listButtons->addStretch(1);
@@ -293,6 +369,17 @@ void IssueReportWindow::createWidgets(void)
     this->setObjectName(QStringLiteral("IssueReportWindow"));
     this->tabs->setObjectName(QStringLiteral("tabs"));
     this->captureButton->setObjectName(QStringLiteral("captureButton"));
+    this->recordButton->setObjectName(QStringLiteral("recordButton"));
+    this->firstButton->setObjectName(QStringLiteral("firstButton"));
+    this->backButton->setObjectName(QStringLiteral("backButton"));
+    this->previousButton->setObjectName(QStringLiteral("previousButton"));
+    this->nextButton->setObjectName(QStringLiteral("nextButton"));
+    this->forwardButton->setObjectName(QStringLiteral("forwardButton"));
+    this->lastButton->setObjectName(QStringLiteral("lastButton"));
+    this->slider->setObjectName(QStringLiteral("timelineSlider"));
+    this->positionLabel->setObjectName(QStringLiteral("positionLabel"));
+    this->framesStatus->setObjectName(QStringLiteral("framesStatus"));
+    this->framesButton->setObjectName(QStringLiteral("framesButton"));
     this->statusLabel->setObjectName(QStringLiteral("statusLabel"));
     this->pictureList->setObjectName(QStringLiteral("pictureList"));
     this->view->setObjectName(QStringLiteral("imageView"));
@@ -311,30 +398,68 @@ void IssueReportWindow::createWidgets(void)
     this->listStatus->setObjectName(QStringLiteral("listStatus"));
     this->addNotesButton->setObjectName(QStringLiteral("addNotesButton"));
     this->loadStateButton->setObjectName(QStringLiteral("loadStateButton"));
+    this->playRecordingButton->setObjectName(QStringLiteral("playRecordingButton"));
     this->fixedButton->setObjectName(QStringLiteral("fixedButton"));
     this->stillThereButton->setObjectName(QStringLiteral("stillThereButton"));
     this->deleteReportAction->setObjectName(QStringLiteral("deleteReportAction"));
 
     this->bootTimer = new QTimer(this);
     this->bootTimer->setInterval(500);
+    // the Record button's seconds; a recording that stopped by itself is captured
+    this->recordTimer = new QTimer(this);
+    this->recordTimer->setInterval(500);
+    this->playbackTimer = new QTimer(this);
+    this->playbackTimer->setInterval(250);
 
     // ---- connections
     connect(this->captureButton, &QPushButton::clicked, this, [this] { this->startCapture(); });
+    connect(this->recordButton, &QPushButton::clicked, this, [this] { this->ToggleRecording(); });
+    connect(this->recordTimer, &QTimer::timeout, this, [this] {
+        this->updateRecordingStatus();
+        this->updateFramesControls();
+        // a recording started here that stopped by itself (its limit, a savestate loaded): its report, there
+        const std::string stopped = IssueReport::GetRecordingInterruption();
+        if (!stopped.empty() && this->captureWhenRecordingStops && !this->busy.load() && !this->renderingFrames)
+        {
+            this->ToggleRecording();
+            if (this->busy.load())
+            {
+                this->statusLabel->setText(tr("The recording stopped by itself (%1): capturing the report there...")
+                                               .arg(ToQString(stopped)));
+            }
+        }
+    });
     connect(this->pictureList, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int index) { this->showImage(index); });
+            [this](int index) { this->onPictureChosen(index); });
+    connect(this->firstButton, &QPushButton::clicked, this, [this] { this->step(-ReportImageView::STEP_ALL); });
+    connect(this->backButton, &QPushButton::clicked, this, [this] { this->step(-10); });
+    connect(this->previousButton, &QPushButton::clicked, this, [this] { this->step(-1); });
+    connect(this->nextButton, &QPushButton::clicked, this, [this] { this->step(1); });
+    connect(this->forwardButton, &QPushButton::clicked, this, [this] { this->step(10); });
+    connect(this->lastButton, &QPushButton::clicked, this, [this] { this->step(ReportImageView::STEP_ALL); });
+    connect(this->slider, &QSlider::valueChanged, this, [this](int value) {
+        if (!this->updatingPosition)
+        {
+            this->showPosition(value);
+        }
+    });
+    connect(this->framesButton, &QPushButton::clicked, this, [this] {
+        if (this->renderingFrames)
+        {
+            this->stopRenderingFrames();
+        }
+        else
+        {
+            this->startRenderingFrames();
+        }
+    });
     connect(this->view, &ReportImageView::PointPinned, this,
             [this](QPointF point) { this->addPin(point, std::nullopt); });
     connect(this->view, &ReportImageView::BoxPinned, this,
             [this](QPointF from, QPointF to) { this->addPin(from, to); });
     connect(this->view, &ReportImageView::PinSelected, this, [this](int number) { this->selectPin(number); });
     connect(this->view, &ReportImageView::PinRemoveRequested, this, [this](int number) { this->removePin(number); });
-    connect(this->view, &ReportImageView::StepRequested, this, [this](int delta) {
-        const int count = this->pictureList->count();
-        if (count > 1)
-        {
-            this->pictureList->setCurrentIndex((this->pictureList->currentIndex() + delta + count) % count);
-        }
-    });
+    connect(this->view, &ReportImageView::StepRequested, this, [this](int delta) { this->step(delta); });
     connect(this->pinTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
         if (this->updatingPins || item->column() != PIN_NOTE || item->row() >= static_cast<int>(this->pins.size()))
         {
@@ -391,6 +516,8 @@ void IssueReportWindow::createWidgets(void)
     connect(this->deleteReportAction, &QAction::triggered, this, [this] { this->deleteSelectedReport(); });
     connect(this->addNotesButton, &QPushButton::clicked, this, [this] { this->addNotes(); });
     connect(this->loadStateButton, &QPushButton::clicked, this, [this] { this->loadReportState(); });
+    connect(this->playRecordingButton, &QPushButton::clicked, this, [this] { this->playReportRecording(); });
+    connect(this->playbackTimer, &QTimer::timeout, this, [this] { this->updatePlaybackStatus(); });
     connect(this->fixedButton, &QPushButton::clicked, this,
             [this] { this->setSelectedStatus(IssueReport::Status::Confirmed, ""); });
     connect(this->stillThereButton, &QPushButton::clicked, this, [this] {
@@ -465,7 +592,7 @@ void IssueReportWindow::OpenAndCapture(void)
 
 void IssueReportWindow::StartQuickReport(void)
 {
-    if (this->busy.load())
+    if (this->busy.load() || this->renderingFrames)
     {
         emit this->QuickReportDone(false, tr("An issue report is already being made."));
         return;
@@ -488,6 +615,164 @@ void IssueReportWindow::StartQuickReport(void)
     });
 }
 
+void IssueReportWindow::ToggleRecording(void)
+{
+    if (IssueReport::IsRecording())
+    {
+        this->show();
+        this->raise();
+        this->activateWindow();
+        this->stopRecordingAndCapture();
+    }
+    else
+    {
+        // the game keeps the keyboard: the window shows once the recording stops
+        this->startRecording();
+    }
+}
+
+void IssueReportWindow::ToggleQuickRecording(void)
+{
+    if (this->busy.load() || this->renderingFrames)
+    {
+        emit this->QuickReportDone(false, tr("An issue report is busy: try again in a moment."));
+        return;
+    }
+    const bool stop = IssueReport::IsRecording();
+    // saved by the second press, not by this window
+    this->captureWhenRecordingStops = false;
+    this->busy.store(true);
+    this->updateButtons();
+    const QString key = RecordKeyText();
+    this->runWorker([this, stop, key] {
+        std::string message;
+        std::string error;
+        bool ok = false;
+        if (stop)
+        {
+            std::optional<IssueReport::RecordingSummary> recording = IssueReport::StopRecording(&error);
+            if (recording)
+            {
+                ok = IssueReport::QuickReport(&message, &error, std::move(recording));
+                message += " (its recording's frames are drawn when you open it: Saved Reports > Add Notes and Pins)";
+            }
+            else
+            {
+                // the report anyway, without its recording
+                const std::string why = error;
+                error.clear();
+                ok = IssueReport::QuickReport(&message, &error);
+                message += " (without its recording: " + why + ")";
+            }
+        }
+        else
+        {
+            ok = IssueReport::StartRecording(true, &error);
+        }
+        QMetaObject::invokeMethod(
+            this,
+            [this, ok, stop, key, message, error] {
+                this->busy.store(false);
+                this->refreshReports();
+                this->updateRecordingStatus();
+                this->updateButtons();
+                QString text;
+                if (stop)
+                {
+                    text = ToQString(ok ? message : "Issue report failed: " + error);
+                }
+                else
+                {
+                    text = ok ? tr("Recording an issue (up to %1 s): %2 again saves it.")
+                                    .arg(IssueReport::MAX_RECORDING_SECONDS)
+                                    .arg(key)
+                              : tr("Issue recording failed: %1").arg(ToQString(error));
+                }
+                emit this->QuickReportDone(ok, text);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void IssueReportWindow::startRecording(void)
+{
+    if (this->busy.load() || this->renderingFrames)
+    {
+        emit this->QuickReportDone(false, tr("An issue report is busy: try again in a moment."));
+        return;
+    }
+    if (!IsGameLoaded())
+    {
+        this->statusLabel->setText(tr("No game is running: start one, then Record."));
+        emit this->QuickReportDone(false, tr("Issue recording: no game is running."));
+        return;
+    }
+    this->busy.store(true);
+    this->statusLabel->setText(tr("Starting to record: pausing and saving the recording's savestate..."));
+    this->updateButtons();
+    this->runWorker([this] {
+        std::string error;
+        const bool ok = IssueReport::StartRecording(true, &error);
+        QMetaObject::invokeMethod(
+            this,
+            [this, ok, error] {
+                this->busy.store(false);
+                this->captureWhenRecordingStops = ok;
+                const QString text =
+                    ok ? tr("Recording (up to %1 s): play to where the issue shows, then Stop Recording (or %2). The "
+                            "report is captured there.")
+                             .arg(IssueReport::MAX_RECORDING_SECONDS)
+                             .arg(RecordKeyText())
+                       : tr("Issue recording failed: %1").arg(ToQString(error));
+                this->statusLabel->setText(text);
+                this->updateRecordingStatus();
+                this->updateButtons();
+                emit this->QuickReportDone(ok, ok ? tr("Recording an issue (up to %1 s): %2 again stops it.")
+                                                        .arg(IssueReport::MAX_RECORDING_SECONDS)
+                                                        .arg(RecordKeyText())
+                                                  : text);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void IssueReportWindow::stopRecordingAndCapture(void)
+{
+    if (this->busy.load() || this->renderingFrames || !IssueReport::IsRecording())
+    {
+        return;
+    }
+    // asked once: the timer does not capture it again meanwhile
+    this->captureWhenRecordingStops = false;
+    if (this->hasUnsavedWork() &&
+        QMessageBox::question(this, tr("Issue Report"),
+                              tr("The current report is not saved. Discard it and capture the recording's report?")) !=
+            QMessageBox::Yes)
+    {
+        this->statusLabel->setText(tr("The recording goes on (up to %1 s): save or discard the current report, then "
+                                      "Stop Recording.")
+                                       .arg(IssueReport::MAX_RECORDING_SECONDS));
+        return;
+    }
+    this->runCapture(std::nullopt, true);
+}
+
+void IssueReportWindow::updateRecordingStatus(void)
+{
+    const bool recording = IssueReport::IsRecording();
+    if (recording)
+    {
+        this->recordButton->setText(
+            tr("Stop Recording (%1 s)").arg(QString::number(IssueReport::GetRecordingSeconds(), 'f', 0)));
+    }
+    else
+    {
+        this->recordButton->setText(tr("Record"));
+        this->captureWhenRecordingStops = false;
+    }
+    this->recordButton->setEnabled(!this->busy.load() && !this->renderingFrames && (recording || IsGameLoaded()));
+}
+
 void IssueReportWindow::joinThread(void)
 {
     if (this->thread.joinable())
@@ -504,8 +789,14 @@ void IssueReportWindow::runWorker(std::function<void()> work)
 
 void IssueReportWindow::startCapture(void)
 {
-    if (this->busy.load())
+    if (this->busy.load() || this->renderingFrames)
     {
+        return;
+    }
+    // New Capture while recording: the recording's report
+    if (IssueReport::IsRecording())
+    {
+        this->stopRecordingAndCapture();
         return;
     }
     if (!IsGameLoaded())
@@ -520,6 +811,11 @@ void IssueReportWindow::startCapture(void)
     {
         return;
     }
+    this->runCapture(std::exchange(this->unusedRecording, std::nullopt), false);
+}
+
+void IssueReportWindow::runCapture(std::optional<IssueReport::RecordingSummary> recording, bool stop_recording)
+{
     if (this->capture && !this->saved)
     {
         IssueReport::DiscardCapture(*this->capture);
@@ -527,15 +823,35 @@ void IssueReportWindow::startCapture(void)
     this->setCapture(nullptr, std::nullopt);
     this->tabs->setCurrentIndex(0);
     this->busy.store(true);
-    this->statusLabel->setText(tr("Capturing: pausing, saving a savestate, stepping to a picture GLideN64 maps draw "
+    this->statusLabel->setText((stop_recording ? tr("Stopping the recording. ") : QString()) +
+                               tr("Capturing: pausing, saving a savestate, stepping to a picture GLideN64 maps draw "
                                   "by draw, reading the settings..."));
     this->updateButtons();
-    this->runWorker([this] {
+    this->runWorker([this, recording, stop_recording]() mutable {
         std::string error;
+        std::string recordingError;
+        if (stop_recording)
+        {
+            recording = IssueReport::StopRecording(&recordingError);
+        }
         IssueReport::CaptureOptions options;
+        options.recording = recording;
         std::shared_ptr<IssueReport::Capture> result = IssueReport::CaptureReport(options, &error);
+        if (result && !recordingError.empty())
+        {
+            result->warnings.push_back("the recording (" + recordingError + ")");
+        }
         QMetaObject::invokeMethod(
-            this, [this, result, error] { this->onCaptureDone(result, error); }, Qt::QueuedConnection);
+            this,
+            [this, result, error, recording] {
+                // its folder stays for the next capture
+                if (!result)
+                {
+                    this->unusedRecording = recording;
+                }
+                this->onCaptureDone(result, error);
+            },
+            Qt::QueuedConnection);
     });
 }
 
@@ -544,7 +860,9 @@ void IssueReportWindow::onCaptureDone(std::shared_ptr<IssueReport::Capture> resu
     this->busy.store(false);
     if (!result)
     {
-        this->statusLabel->setText(tr("Nothing was captured: %1").arg(ToQString(error)));
+        this->statusLabel->setText(tr("Nothing was captured: %1").arg(ToQString(error)) +
+                                   (this->unusedRecording ? tr("\nThe recording is kept: New Capture captures its report.")
+                                                          : QString()));
         this->updateButtons();
         return;
     }
@@ -556,8 +874,19 @@ void IssueReportWindow::onCaptureDone(std::shared_ptr<IssueReport::Capture> resu
     {
         text += QStringLiteral("\n") + tr("Not captured: %1").arg(ToQString(warning));
     }
+    if (result->recording)
+    {
+        text += QStringLiteral("\n") +
+                tr("Recording: %1. Its frames are drawn now: the game plays it again from its start, then comes back "
+                   "to this picture (Save waits until then).")
+                    .arg(ToQString(IssueReport::DescribeRecording(*result->recording)));
+    }
     this->statusLabel->setText(text);
     this->titleEdit->setFocus();
+    if (result->recording)
+    {
+        this->startRenderingFrames();
+    }
 }
 
 void IssueReportWindow::setCapture(std::shared_ptr<IssueReport::Capture> capture,
@@ -571,18 +900,18 @@ void IssueReportWindow::setCapture(std::shared_ptr<IssueReport::Capture> capture
     this->whereEdit->setText(this->saved ? ToQString(this->saved->where) : QString());
     this->whatWrongEdit->setPlainText(this->saved ? ToQString(this->saved->what_wrong) : QString());
     this->expectedEdit->setPlainText(this->saved ? ToQString(this->saved->expected) : QString());
+    // a recording's frames, when they were drawn
+    this->frames.clear();
+    this->framesSummary.reset();
+    this->lastRecordingItem.reset();
+    this->timeline.clear();
+    this->position = -1;
+    if (this->capture && IssueReport::HasRecording(this->capture->folder))
     {
-        const QSignalBlocker blocker(this->pictureList);
-        this->pictureList->clear();
-        if (this->capture)
-        {
-            for (const IssueReport::Image& image : this->capture->images)
-            {
-                this->pictureList->addItem(ToQString(image.label));
-            }
-        }
+        this->frames = IssueReport::LoadRecordingFrames(this->capture->folder);
+        this->framesSummary = IssueReport::LoadFramesSummary(this->capture->folder);
     }
-    this->showImage(0);
+    this->rebuildTimeline();
     this->updateButtons();
 }
 
@@ -609,8 +938,8 @@ bool IssueReportWindow::hasUnsavedWork(void) const
     {
         const IssueReport::Pin& a = this->pins[i];
         const IssueReport::Pin& b = saved.pins[i];
-        if (a.note != b.note || a.eye != b.eye || a.u != b.u || a.v != b.v || a.box != b.box || a.u2 != b.u2 ||
-            a.v2 != b.v2)
+        if (a.note != b.note || a.eye != b.eye || a.frame != b.frame || a.u != b.u || a.v != b.v || a.box != b.box ||
+            a.u2 != b.u2 || a.v2 != b.v2)
         {
             return true;
         }
@@ -618,35 +947,386 @@ bool IssueReportWindow::hasUnsavedWork(void) const
     return false;
 }
 
-void IssueReportWindow::showImage(int index)
+bool IssueReportWindow::hasRecording(void) const
 {
-    if (!this->capture || index < 0 || index >= static_cast<int>(this->capture->images.size()))
+    return this->capture && IssueReport::HasRecording(this->capture->folder);
+}
+
+void IssueReportWindow::rebuildTimeline(void)
+{
+    const TimelineItem* shownItem = this->getShownItem();
+    const std::optional<TimelineItem> shown = shownItem != nullptr ? std::optional(*shownItem) : std::nullopt;
+    this->timeline.clear();
+    for (size_t i = 0; i < this->frames.size(); ++i)
     {
-        this->shownImage = 0;
-        this->view->SetImage(QImage());
-        this->view->SetPins({}, 0);
-        this->view->SetHighlight(QImage());
-        return;
+        this->timeline.push_back({-1, i});
     }
-    this->shownImage = index;
-    if (this->pictureList->currentIndex() != index)
+    const size_t images = this->capture ? this->capture->images.size() : 0;
+    for (size_t i = 0; i < images; ++i)
+    {
+        this->timeline.push_back({static_cast<int>(i), 0});
+    }
     {
         const QSignalBlocker blocker(this->pictureList);
-        this->pictureList->setCurrentIndex(index);
+        this->pictureList->clear();
+        if (!this->frames.empty())
+        {
+            this->pictureList->addItem(tr("Recording, frame by frame (%1 frames)")
+                                           .arg(static_cast<qulonglong>(this->frames.size())),
+                                       -1);
+        }
+        for (size_t i = 0; i < images; ++i)
+        {
+            this->pictureList->addItem(ToQString(this->capture->images[i].label), static_cast<int>(i));
+        }
     }
-    this->view->SetImage(ToQImage(this->capture->images[static_cast<size_t>(index)]));
+
+    // the picture shown stays; else the report's (its first picture)
+    int target = -1;
+    if (shown)
+    {
+        const auto it = std::find(this->timeline.begin(), this->timeline.end(), *shown);
+        target = it != this->timeline.end() ? static_cast<int>(it - this->timeline.begin()) : -1;
+    }
+    if (target >= 0 && shown && target == this->position)
+    {
+        this->updatePositionControls();
+        return;
+    }
+    if (target < 0 && !this->timeline.empty())
+    {
+        target = images != 0 ? static_cast<int>(this->frames.size()) : 0;
+    }
+    this->showPosition(target);
+}
+
+void IssueReportWindow::showPosition(int newPosition)
+{
+    if (!this->capture || this->timeline.empty() || newPosition < 0)
+    {
+        this->position = -1;
+        this->view->SetPlaceholder(tr("No capture yet."));
+        this->view->SetImage(QImage());
+        this->updatePositionControls();
+        this->updatePins();
+        return;
+    }
+    this->position = std::clamp(newPosition, 0, static_cast<int>(this->timeline.size()) - 1);
+    const TimelineItem item = this->timeline[static_cast<size_t>(this->position)];
+    if (item.image >= 0)
+    {
+        this->view->SetImage(ToQImage(this->capture->images[static_cast<size_t>(item.image)]));
+    }
+    else
+    {
+        this->lastRecordingItem = item;
+        const IssueReport::RecordedFrame& frame = this->frames[item.frame];
+        QImage picture;
+        if (!frame.file.empty())
+        {
+            picture.load(ToQString(this->capture->folder + "/recording/frames/" + frame.file));
+        }
+        this->view->SetPlaceholder(
+            tr("Frame %1 has no picture%2.")
+                .arg(frame.number)
+                .arg(frame.error.empty() ? QString() : QStringLiteral(" (%1)").arg(ToQString(frame.error))));
+        this->view->SetImage(std::move(picture));
+    }
+    this->updatePositionControls();
     this->updatePins();
+}
+
+void IssueReportWindow::updatePositionControls(void)
+{
+    const int count = static_cast<int>(this->timeline.size());
+    const TimelineItem* item = this->getShownItem();
+    this->updatingPosition = true;
+    this->slider->setRange(0, std::max(count - 1, 0));
+    this->slider->setValue(std::max(this->position, 0));
+    this->slider->setEnabled(count > 1);
+    if (item != nullptr)
+    {
+        const int comboIndex = this->pictureList->findData(item->image);
+        if (comboIndex >= 0 && comboIndex != this->pictureList->currentIndex())
+        {
+            const QSignalBlocker blocker(this->pictureList);
+            this->pictureList->setCurrentIndex(comboIndex);
+        }
+    }
+    this->updatingPosition = false;
+    const bool back = item != nullptr && this->position > 0;
+    const bool forward = item != nullptr && this->position < count - 1;
+    this->firstButton->setEnabled(back);
+    this->backButton->setEnabled(back);
+    this->previousButton->setEnabled(back);
+    this->nextButton->setEnabled(forward);
+    this->forwardButton->setEnabled(forward);
+    this->lastButton->setEnabled(forward);
+    this->positionLabel->setText(this->describePosition());
+}
+
+void IssueReportWindow::step(int delta)
+{
+    if (this->timeline.empty())
+    {
+        return;
+    }
+    const long long target = static_cast<long long>(std::max(this->position, 0)) + delta;
+    const int clamped =
+        static_cast<int>(std::clamp<long long>(target, 0, static_cast<long long>(this->timeline.size()) - 1));
+    if (clamped != this->position)
+    {
+        this->showPosition(clamped);
+    }
+}
+
+void IssueReportWindow::onPictureChosen(int comboIndex)
+{
+    const QVariant data = this->pictureList->itemData(comboIndex);
+    if (!data.isValid())
+    {
+        return;
+    }
+    const int image = data.toInt();
+    // the recording: the frame shown last, else its first
+    const TimelineItem wanted = image >= 0 ? TimelineItem{image, 0} : this->lastRecordingItem.value_or(TimelineItem{});
+    const auto it = std::find(this->timeline.begin(), this->timeline.end(), wanted);
+    this->showPosition(it != this->timeline.end() ? static_cast<int>(it - this->timeline.begin()) : 0);
+}
+
+const IssueReportWindow::TimelineItem* IssueReportWindow::getShownItem(void) const
+{
+    if (this->position < 0 || this->position >= static_cast<int>(this->timeline.size()))
+    {
+        return nullptr;
+    }
+    return &this->timeline[static_cast<size_t>(this->position)];
+}
+
+bool IssueReportWindow::isPinShown(const IssueReport::Pin& pin) const
+{
+    const TimelineItem* item = this->getShownItem();
+    if (item == nullptr || !this->capture)
+    {
+        return false;
+    }
+    if (item->image < 0)
+    {
+        return pin.frame >= 0 && pin.frame == static_cast<std::int64_t>(this->frames[item->frame].number);
+    }
+    return pin.frame < 0 && pin.eye == this->capture->images[static_cast<size_t>(item->image)].eye;
+}
+
+QString IssueReportWindow::describePosition(void) const
+{
+    const TimelineItem* item = this->getShownItem();
+    if (item == nullptr || !this->capture)
+    {
+        return QString();
+    }
+    if (item->image >= 0)
+    {
+        return tr("The report's picture: %1").arg(ToQString(this->capture->images[static_cast<size_t>(item->image)].label));
+    }
+    const IssueReport::RecordedFrame& frame = this->frames[item->frame];
+    return tr("Recording frame %1 of %2, at %3 s")
+        .arg(frame.number)
+        .arg(this->frames.back().number)
+        .arg(QString::number(frame.seconds, 'f', 2));
+}
+
+void IssueReportWindow::startRenderingFrames(void)
+{
+    if (!this->hasRecording() || this->renderingFrames || this->busy.load())
+    {
+        return;
+    }
+    if (this->capture->md5.empty() || RunningMd5() != this->capture->md5)
+    {
+        this->statusLabel->setText(tr("The recording's frames need the report's game running: start it (Saved Reports "
+                                      "> Load State), then Draw Frames."));
+        return;
+    }
+    if (IssueReport::IsRecording())
+    {
+        this->statusLabel->setText(tr("Stop the recording first: its frames come after."));
+        return;
+    }
+    // the drawing plays the recording itself
+    if (!this->playbackTitle.isEmpty())
+    {
+        IssueReport::StopPlayback();
+        this->playbackTimer->stop();
+        this->playbackTitle.clear();
+    }
+    if (this->framesThread.joinable())
+    {
+        this->framesThread.join();
+    }
+    this->renderingFrames = true;
+    this->stopFrames.store(false);
+    const uint64_t generation = ++this->framesGeneration;
+    this->frames.clear();
+    this->framesSummary.reset();
+    this->lastRecordingItem.reset();
+    this->rebuildTimeline();
+    this->framesStatus->setText(tr("Drawing the recording's frames: the game plays it again from its start..."));
+    this->updateButtons();
+
+    IssueReport::FramesOptions options;
+    options.restore_state = this->capture->folder + "/state.sav";
+    options.restore_steps = std::max(this->capture->frames_to_picture, 0);
+    const std::string folder = this->capture->folder;
+    this->framesThread = std::thread([this, folder, options, generation] {
+        std::string error;
+        const std::optional<IssueReport::FramesSummary> summary = IssueReport::RenderRecordingFrames(
+            folder, options,
+            [this, generation](const IssueReport::RecordedFrame& frame) {
+                QMetaObject::invokeMethod(
+                    this, [this, generation, frame] { this->onFrameRendered(generation, frame); },
+                    Qt::QueuedConnection);
+            },
+            [this, generation](double seconds, double total) {
+                QMetaObject::invokeMethod(
+                    this, [this, generation, seconds, total] { this->onFramesProgress(generation, seconds, total); },
+                    Qt::QueuedConnection);
+            },
+            &this->stopFrames, &error);
+        QMetaObject::invokeMethod(
+            this, [this, generation, summary, error] { this->onFramesDone(generation, summary, error); },
+            Qt::QueuedConnection);
+    });
+}
+
+void IssueReportWindow::stopRenderingFrames(void)
+{
+    if (!this->renderingFrames)
+    {
+        return;
+    }
+    this->stopFrames.store(true);
+    this->framesStatus->setText(tr("Stopping: the frames drawn stay, and the game goes back to the report's picture..."));
+    this->framesButton->setEnabled(false);
+}
+
+void IssueReportWindow::onFrameRendered(uint64_t generation, IssueReport::RecordedFrame frame)
+{
+    if (generation != this->framesGeneration)
+    {
+        return;
+    }
+    this->frames.push_back(std::move(frame));
+    // the timeline grows a few times a second
+    if (!this->rebuildPending)
+    {
+        this->rebuildPending = true;
+        QTimer::singleShot(250, this, [this] {
+            this->rebuildPending = false;
+            this->rebuildTimeline();
+        });
+    }
+}
+
+void IssueReportWindow::onFramesProgress(uint64_t generation, double seconds, double total)
+{
+    if (generation != this->framesGeneration || !this->renderingFrames || this->stopFrames.load())
+    {
+        return;
+    }
+    this->framesStatus->setText(tr("Drawing the recording's frames: %1 of %2 s, %3 frames. The game plays it "
+                                   "meanwhile.")
+                                    .arg(QString::number(seconds, 'f', 1), QString::number(total, 'f', 1))
+                                    .arg(static_cast<qulonglong>(this->frames.size())));
+}
+
+void IssueReportWindow::onFramesDone(uint64_t generation, std::optional<IssueReport::FramesSummary> summary,
+                                     std::string error)
+{
+    if (generation != this->framesGeneration)
+    {
+        return;
+    }
+    this->renderingFrames = false;
+    this->framesSummary = summary;
+    // as written (frames.jsonl)
+    if (this->capture)
+    {
+        this->frames = IssueReport::LoadRecordingFrames(this->capture->folder);
+    }
+    this->rebuildTimeline();
+    if (!summary)
+    {
+        this->statusLabel->setText(tr("The recording's frames could not be drawn: %1").arg(ToQString(error)));
+    }
+    else if (this->saved)
+    {
+        // a saved report: its pins on frames drawn on the new frames, and report.md lists them
+        IssueReport::WriteFramePins(this->saved->folder, this->saved->pins);
+        std::string writeError;
+        IssueReport::WriteReport(*this->saved, &writeError);
+    }
+    this->updateButtons();
+}
+
+void IssueReportWindow::updateFramesControls(void)
+{
+    const bool recording = this->hasRecording();
+    this->framesStatus->setVisible(recording);
+    this->framesButton->setVisible(recording);
+    if (!recording)
+    {
+        return;
+    }
+    if (this->renderingFrames)
+    {
+        this->framesButton->setText(tr("Stop"));
+        this->framesButton->setToolTip(tr("Stops drawing the frames (the ones drawn stay); the game goes back to the "
+                                          "report's picture."));
+        this->framesButton->setEnabled(!this->stopFrames.load());
+        return;
+    }
+    const bool gameRuns = !this->capture->md5.empty() && RunningMd5() == this->capture->md5;
+    this->framesButton->setText(this->frames.empty() ? tr("Draw Frames") : tr("Draw Again"));
+    this->framesButton->setEnabled(gameRuns && !this->busy.load() && !this->pendingLoad &&
+                                   !IssueReport::IsRecording());
+    this->framesButton->setToolTip(
+        tr("Plays the recording again from its start savestate and keeps each picture (the left eye in VR, else the "
+           "window). The game is taken over meanwhile, then goes back to the report's picture, paused.") +
+        (gameRuns ? QString() : tr("\nStart the report's game first (Saved Reports > Load State).")));
+    if (this->framesSummary)
+    {
+        this->framesStatus->setText(ToQString(IssueReport::DescribeFrames(*this->framesSummary)));
+    }
+    else if (!this->frames.empty())
+    {
+        this->framesStatus->setText(tr("%1 frames.").arg(static_cast<qulonglong>(this->frames.size())));
+    }
+    else
+    {
+        this->framesStatus->setText(gameRuns ? tr("The recording's frames are not drawn yet.")
+                                             : tr("The recording's frames are not drawn yet (they need the report's "
+                                                  "game running)."));
+    }
 }
 
 void IssueReportWindow::addPin(QPointF point, std::optional<QPointF> boxEnd)
 {
-    if (!this->capture || this->shownImage >= static_cast<int>(this->capture->images.size()))
+    const TimelineItem* item = this->getShownItem();
+    if (!this->capture || item == nullptr)
     {
         return;
     }
     IssueReport::Pin pin;
     pin.number = static_cast<uint32_t>(this->pins.size() + 1);
-    pin.eye = this->capture->images[static_cast<size_t>(this->shownImage)].eye;
+    if (item->image < 0)
+    {
+        // a recording frame: no draw there
+        pin.frame = this->frames[item->frame].number;
+    }
+    else
+    {
+        pin.eye = this->capture->images[static_cast<size_t>(item->image)].eye;
+    }
     pin.u = static_cast<float>(point.x());
     pin.v = static_cast<float>(point.y());
     if (boxEnd)
@@ -684,14 +1364,19 @@ void IssueReportWindow::selectPin(int number)
     this->selectedPin = number;
     const auto pin = std::find_if(this->pins.begin(), this->pins.end(),
                                   [number](const IssueReport::Pin& p) { return static_cast<int>(p.number) == number; });
-    // a pin of the other eye: its picture is shown
-    if (pin != this->pins.end() && this->capture)
+    // a pin of another picture (the other eye, a recording frame): that picture is shown
+    if (pin != this->pins.end() && this->capture && !this->isPinShown(*pin))
     {
-        for (size_t i = 0; i < this->capture->images.size(); i++)
+        for (size_t i = 0; i < this->timeline.size(); i++)
         {
-            if (this->capture->images[i].eye == pin->eye && static_cast<int>(i) != this->shownImage)
+            const TimelineItem& item = this->timeline[i];
+            const bool there =
+                item.image < 0
+                    ? pin->frame >= 0 && pin->frame == static_cast<std::int64_t>(this->frames[item.frame].number)
+                    : pin->frame < 0 && this->capture->images[static_cast<size_t>(item.image)].eye == pin->eye;
+            if (there)
             {
-                this->showImage(static_cast<int>(i));
+                this->showPosition(static_cast<int>(i));
                 return;
             }
         }
@@ -710,16 +1395,30 @@ void IssueReportWindow::updatePins(void)
         const int row = static_cast<int>(i);
         QTableWidgetItem* number = new QTableWidgetItem(QString::number(pin.number));
         number->setFlags(number->flags() & ~Qt::ItemIsEditable);
-        QString drawText = pin.draw >= 0 ? tr("#%1").arg(pin.draw) : tr("none");
-        if (vr)
+        QString drawText;
+        QString drawTip;
+        if (pin.frame >= 0)
         {
-            drawText += pin.eye == 0 ? tr(" (left)") : tr(" (right)");
+            drawText = tr("frame %1").arg(pin.frame);
+            drawTip = tr("A pin on frame %1 of the recording: no draw there (the draw map is the report picture's). "
+                         "Saved drawn on the frame, in pins/frame-%2.png.")
+                          .arg(pin.frame)
+                          .arg(pin.frame, 6, 10, QLatin1Char('0'));
+        }
+        else
+        {
+            drawText = pin.draw >= 0 ? tr("#%1").arg(pin.draw) : tr("none");
+            if (vr)
+            {
+                drawText += pin.eye == 0 ? tr(" (left)") : tr(" (right)");
+            }
+            drawTip = pin.draw >= 0 ? ToQString(pin.draw_row + "\nElement: " + pin.element)
+                                    : tr("No draw there in the draw map (nothing drawn, or no map outside an "
+                                         "immersive VR picture): the pin keeps its place only.");
         }
         QTableWidgetItem* draw = new QTableWidgetItem(drawText);
         draw->setFlags(draw->flags() & ~Qt::ItemIsEditable);
-        draw->setToolTip(pin.draw >= 0 ? ToQString(pin.draw_row + "\nElement: " + pin.element)
-                                       : tr("No draw there in the draw map (nothing drawn, or no map outside an "
-                                            "immersive VR picture): the pin keeps its place only."));
+        draw->setToolTip(drawTip);
         this->pinTable->setItem(row, PIN_NUMBER, number);
         this->pinTable->setItem(row, PIN_DRAW, draw);
         this->pinTable->setItem(row, PIN_NOTE, new QTableWidgetItem(ToQString(pin.note)));
@@ -735,12 +1434,9 @@ void IssueReportWindow::updatePins(void)
     this->updatingPins = false;
 
     std::vector<ReportImageView::ViewPin> viewPins;
-    const uint32_t eye = this->capture && this->shownImage < static_cast<int>(this->capture->images.size())
-                             ? this->capture->images[static_cast<size_t>(this->shownImage)].eye
-                             : 0;
     for (const IssueReport::Pin& pin : this->pins)
     {
-        if (pin.eye != eye)
+        if (!this->isPinShown(pin))
         {
             continue;
         }
@@ -763,13 +1459,15 @@ void IssueReportWindow::updateHighlight(void)
     const auto it = std::find_if(this->pins.begin(), this->pins.end(), [this](const IssueReport::Pin& pin) {
         return static_cast<int>(pin.number) == this->selectedPin;
     });
-    if (!this->capture || it == this->pins.end() || it->draw < 0 ||
-        this->shownImage >= static_cast<int>(this->capture->images.size()))
+    // the draw map is the report picture's: no tint on recording frames
+    const TimelineItem* item = this->getShownItem();
+    if (!this->capture || it == this->pins.end() || it->draw < 0 || it->frame >= 0 || item == nullptr ||
+        item->image < 0)
     {
         this->view->SetHighlight(QImage());
         return;
     }
-    const uint32_t eye = this->capture->images[static_cast<size_t>(this->shownImage)].eye;
+    const uint32_t eye = this->capture->images[static_cast<size_t>(item->image)].eye;
     if (it->eye != eye)
     {
         this->view->SetHighlight(QImage());
@@ -799,19 +1497,26 @@ void IssueReportWindow::updateHighlight(void)
 
 void IssueReportWindow::updateButtons(void)
 {
-    const bool working = this->busy.load();
+    // the frames being drawn: their folder must stay where it is, and the game is theirs
+    const bool working = this->busy.load() || this->renderingFrames;
     const bool hasCapture = this->capture != nullptr && !working;
     this->captureButton->setEnabled(!working);
     this->saveButton->setEnabled(hasCapture);
     this->saveResumeButton->setEnabled(hasCapture);
     this->discardButton->setEnabled(hasCapture && !this->saved);
-    this->openFolderButton->setEnabled(hasCapture && this->saved.has_value());
+    this->openFolderButton->setEnabled(this->capture != nullptr && this->saved.has_value());
     this->saveButton->setText(this->saved ? tr("Save Changes") : tr("Save"));
+    this->updateRecordingStatus();
+    this->updateFramesControls();
 
     const IssueReport::Report* report = this->getSelectedReport();
+    const bool playing = !this->playbackTitle.isEmpty();
     this->addNotesButton->setEnabled(report != nullptr && !working);
     this->loadStateButton->setEnabled(report != nullptr && !working && !this->pendingLoad &&
                                       IssueReport::FileExists(report->folder + "/state.sav"));
+    this->playRecordingButton->setText(playing ? tr("Stop Playback") : tr("Play Recording"));
+    this->playRecordingButton->setEnabled(playing || (report != nullptr && !working && !this->pendingLoad &&
+                                                      IssueReport::HasRecording(report->folder)));
     this->fixedButton->setEnabled(report != nullptr && report->status != IssueReport::Status::Confirmed);
     this->stillThereButton->setEnabled(report != nullptr);
     this->openReportButton->setEnabled(report != nullptr);
@@ -821,7 +1526,7 @@ void IssueReportWindow::updateButtons(void)
 
 void IssueReportWindow::save(bool resume)
 {
-    if (!this->capture)
+    if (!this->capture || this->renderingFrames)
     {
         return;
     }
@@ -855,7 +1560,7 @@ void IssueReportWindow::save(bool resume)
 
 void IssueReportWindow::discard(void)
 {
-    if (!this->capture || this->saved)
+    if (!this->capture || this->saved || this->renderingFrames)
     {
         return;
     }
@@ -1033,6 +1738,11 @@ void IssueReportWindow::showReportDetails(void)
     {
         text += "- Load State: the game at the place of the issue (the report's savestate, stepped to its picture).\n";
     }
+    if (IssueReport::HasRecording(report->folder))
+    {
+        text += "- Play Recording: the report's recording from its start savestate, as it was played (the game pauses "
+                "at its end). Add Notes and Pins shows its frames one by one.\n";
+    }
     if (RunningMd5() != report->md5 && this->actions.findRom && this->actions.findRom(report->md5).empty())
     {
         text += "- " + IssueReport::GetGameTitle(*report) + " is not in the ROM browser: start it yourself first.\n";
@@ -1045,7 +1755,7 @@ void IssueReportWindow::showReportDetails(void)
     }
     for (const auto& [name, value] : report->facts)
     {
-        if (name == "Mode" || name == "Element rules")
+        if (name == "Mode" || name == "Element rules" || name == "Recording")
         {
             text += "The report's " + name + ": " + value + "\n";
         }
@@ -1056,7 +1766,7 @@ void IssueReportWindow::showReportDetails(void)
 void IssueReportWindow::addNotes(void)
 {
     const IssueReport::Report* selected = this->getSelectedReport();
-    if (selected == nullptr || this->busy.load())
+    if (selected == nullptr || this->busy.load() || this->renderingFrames)
     {
         return;
     }
@@ -1081,16 +1791,32 @@ void IssueReportWindow::addNotes(void)
     }
     this->setCapture(loaded, report);
     this->tabs->setCurrentIndex(0);
-    this->statusLabel->setText(
+    QString text =
         tr("\"%1\" (%2): describe it and pin the spot, then Save Changes. The report stays in its folder.%3")
             .arg(ToQString(report.title), ToQString(report.created.substr(0, 16)),
-                 loaded->draws ? QString() : tr(" It has no draw map: the pins keep their place only.")));
+                 loaded->draws ? QString() : tr(" It has no draw map: the pins keep their place only."));
+    // a recording saved in the headset: its frames are drawn now, when its game runs
+    if (this->hasRecording() && this->frames.empty() && !this->framesSummary)
+    {
+        if (!report.md5.empty() && RunningMd5() == report.md5)
+        {
+            text += QStringLiteral("\n") + tr("Its recording's frames are drawn now: the game plays it again from its "
+                                               "start, then comes back to the report's picture (Save waits until then).");
+            this->startRenderingFrames();
+        }
+        else
+        {
+            text += QStringLiteral("\n") + tr("Its recording's frames are not drawn yet: start the report's game (Saved "
+                                               "Reports > Load State), then Draw Frames.");
+        }
+    }
+    this->statusLabel->setText(text);
 }
 
 void IssueReportWindow::loadReportState(void)
 {
     const IssueReport::Report* selected = this->getSelectedReport();
-    if (selected == nullptr || this->busy.load())
+    if (selected == nullptr || this->busy.load() || this->renderingFrames)
     {
         return;
     }
@@ -1110,27 +1836,129 @@ void IssueReportWindow::loadReportState(void)
         });
         return;
     }
+    this->bootReportGame(report, false);
+}
 
+bool IssueReportWindow::bootReportGame(const IssueReport::Report& report, bool play)
+{
+    const QString game = ToQString(IssueReport::GetGameTitle(report));
     const std::string path = this->actions.findRom ? this->actions.findRom(report.md5) : std::string();
     if (path.empty() || !this->actions.boot)
     {
-        this->listStatus->setText(tr("%1 is not in the ROM browser: start it yourself, then Load State.")
-                                      .arg(ToQString(IssueReport::GetGameTitle(report))));
-        return;
+        this->listStatus->setText(play ? tr("%1 is not in the ROM browser: start it yourself, then Play Recording.").arg(game)
+                                       : tr("%1 is not in the ROM browser: start it yourself, then Load State.").arg(game));
+        return false;
     }
     if (IsGameLoaded() &&
         QMessageBox::question(this, tr("Issue Report"),
-                              tr("Another game runs. Stop it and start %1 to load the report's savestate?")
-                                  .arg(ToQString(IssueReport::GetGameTitle(report)))) != QMessageBox::Yes)
+                              play ? tr("Another game runs. Stop it and start %1 to play the report's recording?").arg(game)
+                                   : tr("Another game runs. Stop it and start %1 to load the report's savestate?")
+                                         .arg(game)) != QMessageBox::Yes)
+    {
+        return false;
+    }
+    this->pendingLoad = report;
+    this->pendingPlay = play;
+    this->bootWaits = 0;
+    this->bootRunning = 0;
+    this->listStatus->setText(tr("Starting %1...").arg(game));
+    this->actions.boot(path);
+    this->bootTimer->start();
+    this->updateButtons();
+    return true;
+}
+
+void IssueReportWindow::playReportRecording(void)
+{
+    // Stop Playback
+    if (!this->playbackTitle.isEmpty())
+    {
+        IssueReport::StopPlayback();
+        this->playbackTimer->stop();
+        this->listStatus->setText(
+            tr("\"%1\": the playback stopped; the controllers are yours again.").arg(this->playbackTitle));
+        this->playbackTitle.clear();
+        this->updateButtons();
+        return;
+    }
+    const IssueReport::Report* selected = this->getSelectedReport();
+    if (selected == nullptr || this->busy.load() || this->renderingFrames || this->pendingLoad ||
+        !IssueReport::HasRecording(selected->folder))
     {
         return;
     }
-    this->pendingLoad = report;
-    this->bootWaits = 0;
-    this->bootRunning = 0;
-    this->listStatus->setText(tr("Starting %1...").arg(ToQString(IssueReport::GetGameTitle(report))));
-    this->actions.boot(path);
-    this->bootTimer->start();
+    const IssueReport::Report report = *selected;
+    if (!report.md5.empty() && RunningMd5() == report.md5)
+    {
+        this->playRecordingFrom(report);
+        return;
+    }
+    this->bootReportGame(report, true);
+}
+
+void IssueReportWindow::playRecordingFrom(const IssueReport::Report& report)
+{
+    if (IssueReport::IsRecording())
+    {
+        this->listStatus->setText(tr("An issue recording is going on: stop it first."));
+        return;
+    }
+    this->busy.store(true);
+    this->listStatus->setText(tr("\"%1\": loading the recording's start savestate...").arg(ToQString(report.title)));
+    this->updateButtons();
+    this->runWorker([this, report] {
+        std::string error;
+        IssueReport::PlaybackOptions options;
+        const bool ok = IssueReport::StartPlayback(report.folder, options, &error);
+        QMetaObject::invokeMethod(
+            this,
+            [this, ok, error, title = ToQString(report.title)] {
+                this->busy.store(false);
+                if (!ok)
+                {
+                    this->listStatus->setText(tr("Play Recording failed: %1").arg(ToQString(error)));
+                    this->updateButtons();
+                    return;
+                }
+                this->playbackTitle = title;
+                if (CoreIsEmulationPaused())
+                {
+                    CoreResumeEmulation();
+                }
+                this->playbackTimer->start();
+                this->updatePlaybackStatus();
+                // Stop Playback
+                this->updateButtons();
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void IssueReportWindow::updatePlaybackStatus(void)
+{
+    if (this->playbackTitle.isEmpty())
+    {
+        this->playbackTimer->stop();
+        return;
+    }
+    const IssueReport::PlaybackStatus status = IssueReport::GetPlaybackStatus();
+    if (status.playing)
+    {
+        this->listStatus->setText(
+            tr("Playing \"%1\": %2 of %3 s, %4 of %5 controller commands. Stop Playback gives you the controllers back.")
+                .arg(this->playbackTitle, QString::number(static_cast<double>(status.vis) / status.vi_rate, 'f', 1),
+                     QString::number(static_cast<double>(status.recorded_vis) / status.vi_rate, 'f', 1))
+                .arg(static_cast<qulonglong>(status.played))
+                .arg(static_cast<qulonglong>(status.total)));
+        return;
+    }
+    this->playbackTimer->stop();
+    // the controllers are live again
+    IssueReport::StopPlayback();
+    this->listStatus->setText(tr("\"%1\" played. %2%3")
+                                  .arg(this->playbackTitle, ToQString(IssueReport::DescribePlayback(status)),
+                                       status.interrupted.empty() ? tr(" The game is paused at its end.") : QString()));
+    this->playbackTitle.clear();
     this->updateButtons();
 }
 
@@ -1157,7 +1985,14 @@ void IssueReportWindow::waitForBoot(void)
         this->bootRunning = 0;
         this->bootTimer->stop();
         const IssueReport::Report report = *this->pendingLoad;
+        const bool play = this->pendingPlay;
         this->pendingLoad.reset();
+        this->pendingPlay = false;
+        if (play)
+        {
+            this->playRecordingFrom(report);
+            return;
+        }
         this->busy.store(true);
         this->listStatus->setText(tr("Loading the savestate of \"%1\"...").arg(ToQString(report.title)));
         this->updateButtons();
@@ -1174,9 +2009,12 @@ void IssueReportWindow::waitForBoot(void)
     if (this->bootWaits > 120)
     {
         this->bootTimer->stop();
-        this->listStatus->setText(tr("%1 did not start within a minute: Load State again once it runs.")
-                                      .arg(ToQString(IssueReport::GetGameTitle(*this->pendingLoad))));
+        const QString game = ToQString(IssueReport::GetGameTitle(*this->pendingLoad));
+        this->listStatus->setText(this->pendingPlay
+                                      ? tr("%1 did not start within a minute: Play Recording again once it runs.").arg(game)
+                                      : tr("%1 did not start within a minute: Load State again once it runs.").arg(game));
         this->pendingLoad.reset();
+        this->pendingPlay = false;
         this->updateButtons();
     }
 }
@@ -1215,8 +2053,8 @@ void IssueReportWindow::setSelectedStatus(IssueReport::Status status, const std:
 void IssueReportWindow::deleteSelectedReport(void)
 {
     const IssueReport::Report* selected = this->getSelectedReport();
-    // a worker may be loading its savestate
-    if (selected == nullptr || selected->folder.empty() || this->busy.load())
+    // a worker may be loading its savestate, or the frames being drawn in its folder
+    if (selected == nullptr || selected->folder.empty() || this->busy.load() || this->renderingFrames)
     {
         return;
     }
@@ -1261,6 +2099,7 @@ void IssueReportWindow::deleteSelectedReport(void)
     {
         this->bootTimer->stop();
         this->pendingLoad.reset();
+        this->pendingPlay = false;
     }
     this->listStatus->setText(tr("\"%1\" was moved to %2.").arg(ToQString(report.title), trash));
     this->selectedFolder.clear();

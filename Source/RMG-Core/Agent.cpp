@@ -100,14 +100,14 @@ CORE_EXPORT bool CoreAgentSetTick(void (*tick)(void* context, int point), void* 
     return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentSetTick m64p::Core.AgentSetTick()", ret);
 }
 
-CORE_EXPORT bool CoreAgentGetCounters(uint64_t& vis, uint64_t& frames)
+CORE_EXPORT bool CoreAgentGetCounters(uint64_t& vis, uint64_t& frames, uint64_t* loads, uint64_t* saves)
 {
     if (!CoreHasAgent())
     {
         return false;
     }
 
-    m64p_agent_counters_v1 counters = {};
+    m64p_agent_counters_v2 counters = {};
     counters.size = sizeof(counters);
     if (m64p::Core.AgentGetCounters(&counters) != M64ERR_SUCCESS)
     {
@@ -115,6 +115,14 @@ CORE_EXPORT bool CoreAgentGetCounters(uint64_t& vis, uint64_t& frames)
     }
     vis = counters.vis;
     frames = counters.frames;
+    if (loads != nullptr)
+    {
+        *loads = counters.loads;
+    }
+    if (saves != nullptr)
+    {
+        *saves = counters.saves;
+    }
     return true;
 }
 
@@ -188,6 +196,59 @@ CORE_EXPORT bool CoreAgentSetPad(int port, bool active, uint32_t keys)
 
     m64p_error ret = m64p::Core.AgentSetPad(port - 1, active ? 1 : 0, keys);
     return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentSetPad m64p::Core.AgentSetPad()", ret);
+}
+
+// the frontend's input hook, called through input_hook_trampoline: changed
+// only while the core's hook is removed
+static void (*l_InputHook)(void* context, CoreAgentInput& input) = nullptr;
+static void* l_InputHookContext = nullptr;
+
+static void input_hook_trampoline(void* context, m64p_agent_input_v1* input)
+{
+    (void)context;
+    if (l_InputHook == nullptr || input == nullptr)
+    {
+        return;
+    }
+    CoreAgentInput value;
+    value.port = input->control_id + 1;
+    value.keys = input->keys;
+    value.plugged = input->plugged != 0;
+    value.vi = input->vi;
+    value.loads = input->loads;
+    value.saves = input->saves;
+    l_InputHook(l_InputHookContext, value);
+    input->keys = value.keys;
+    input->plugged = value.plugged ? 1 : 0;
+}
+
+CORE_EXPORT bool CoreHasAgentInputHook(void)
+{
+    return m64p::Core.IsHooked() && m64p::Core.AgentSetInputHook != nullptr;
+}
+
+CORE_EXPORT bool CoreAgentSetInputHook(void (*hook)(void* context, CoreAgentInput& input), void* context)
+{
+    if (!CoreHasAgentInputHook())
+    {
+        CoreSetError("CoreAgentSetInputHook Failed: the core has no Agent_SetInputHook");
+        return false;
+    }
+
+    // the core's hook is off (and not running) while the frontend's changes
+    m64p_error ret = m64p::Core.AgentSetInputHook(nullptr, nullptr);
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentSetInputHook m64p::Core.AgentSetInputHook()", ret);
+    }
+    l_InputHook = hook;
+    l_InputHookContext = hook != nullptr ? context : nullptr;
+    if (hook == nullptr)
+    {
+        return true;
+    }
+    ret = m64p::Core.AgentSetInputHook(input_hook_trampoline, nullptr);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentSetInputHook m64p::Core.AgentSetInputHook()", ret);
 }
 
 CORE_EXPORT bool CoreHasAgentMemory(void)
@@ -667,7 +728,12 @@ CORE_EXPORT bool CoreAgentSetEyeCapture(int seconds)
     return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentSetEyeCapture m64p::Core.AgentSetEyeCapture()", ret);
 }
 
-CORE_EXPORT bool CoreAgentReadEye(int eye, CoreAgentEyePicture& picture)
+CORE_EXPORT bool CoreHasAgentScaledEye(void)
+{
+    return CoreHasAgentVR() && m64p::Core.AgentReadEyeScaled != nullptr;
+}
+
+CORE_EXPORT bool CoreAgentReadEye(int eye, CoreAgentEyePicture& picture, int maxWidth)
 {
     if (!CoreHasAgentVR())
     {
@@ -675,9 +741,16 @@ CORE_EXPORT bool CoreAgentReadEye(int eye, CoreAgentEyePicture& picture)
         return false;
     }
 
+    // the scaled read when asked for and there; the whole picture otherwise
+    const bool scaled = maxWidth > 0 && m64p::Core.AgentReadEyeScaled != nullptr;
+    const auto read = [&](void* pixels, size_t size, m64p_agent_eye_info_v1* info) {
+        return scaled ? m64p::Core.AgentReadEyeScaled(eye, maxWidth, pixels, size, info)
+                      : m64p::Core.AgentReadEye(eye, pixels, size, info);
+    };
+
     m64p_agent_eye_info_v1 info = {};
     info.size = sizeof(info);
-    m64p_error ret = m64p::Core.AgentReadEye(eye, nullptr, 0, &info);
+    m64p_error ret = read(nullptr, 0, &info);
     if (ret == M64ERR_NOT_INIT)
     {
         CoreSetError("CoreAgentReadEye Failed: no eye picture was copied yet");
@@ -695,7 +768,7 @@ CORE_EXPORT bool CoreAgentReadEye(int eye, CoreAgentEyePicture& picture)
 
     const size_t rgbaPitch = static_cast<size_t>(info.width) * 4;
     std::vector<uint8_t> rgba(rgbaPitch * static_cast<size_t>(info.height));
-    ret = m64p::Core.AgentReadEye(eye, rgba.data(), rgba.size(), &info);
+    ret = read(rgba.data(), rgba.size(), &info);
     if (ret != M64ERR_SUCCESS)
     {
         return set_agent_error("CoreAgentReadEye m64p::Core.AgentReadEye()", ret);

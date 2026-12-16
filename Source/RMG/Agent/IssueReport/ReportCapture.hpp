@@ -26,6 +26,7 @@
 #include <utility>
 #include <vector>
 
+#include "InputRecorder.hpp"
 #include "Report.hpp"
 
 namespace Agent
@@ -95,6 +96,8 @@ struct Capture
     std::vector<std::pair<std::string, std::string>> facts;
     std::vector<std::pair<std::string, std::string>> settings;
     std::vector<std::string> warnings;
+    // the recording (Record Issue) in recording/ of the folder
+    std::optional<RecordingSummary> recording;
 
     const Image* FindImage(std::uint32_t eye) const;
 };
@@ -104,6 +107,9 @@ struct CaptureOptions
     // Enter the agent server's call gate, so the report and an agent's tool call do not both step frames.
     // False for the agent's create_report, whose call holds it.
     bool enter_gate = true;
+    // a recording stopped just before (StopRecording): the capture goes into its folder. When the capture
+    // fails, that folder stays (the caller retries or deletes it).
+    std::optional<RecordingSummary> recording;
 };
 
 // Pauses emulation (it stays paused), saves state.sav, steps to a picture whose draws and draw maps
@@ -115,7 +121,9 @@ std::shared_ptr<Capture> CaptureReport(const CaptureOptions& options, std::strin
 // The hotkey in a VR session: captures, saves the report at once ("Issue at 14:32", needs notes),
 // resumes a game that was running and shows a notice in the headset. Worker thread. *message: a line
 // for RMG's window.
-bool QuickReport(std::string* message, std::string* error);
+// `recording`: a recording stopped just before (Record Issue's second press), saved in the report.
+bool QuickReport(std::string* message, std::string* error,
+                 std::optional<RecordingSummary> recording = std::nullopt);
 
 // A saved report's pictures, draw maps and draws again, to add notes and pins (SaveReport rewrites it).
 std::shared_ptr<Capture> LoadCapture(const Report& report, std::string* error);
@@ -156,6 +164,8 @@ std::vector<std::uint8_t> DrawPins(const Image& image, const std::vector<Pin>& p
 // (numbered); the rest comes from the capture. Fills report.folder. A saved capture is rewritten in
 // place.
 bool SaveReport(Capture& capture, Report& report, std::string* error);
+// pins/frame-<n>.png of a report folder: the pins on recording frames drawn on their frame (when drawn).
+void WriteFramePins(const std::string& folder, const std::vector<Pin>& pins);
 // Deletes the pending folder of a capture that is not saved.
 void DiscardCapture(Capture& capture);
 // Deletes pending folders left behind (RMG closed while a report was open).
