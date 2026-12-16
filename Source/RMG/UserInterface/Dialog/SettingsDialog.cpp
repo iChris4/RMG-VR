@@ -66,7 +66,7 @@ enum class SettingsDialogTab
 
 // VR background modes, as the video plugin (GLideN64) names
 // them, in the order of the background mode combobox
-static const char* VRBackgroundModes[] = { "Black", "Fill", "Scale", "Stretch", "Sphere" };
+static const char* VRBackgroundModes[] = { "Black", "Fill", "Scale", "Stretch", "Sphere", "Tile" };
 
 // VR modes of a game, as the video plugin names them, in the order
 // of the core's FlatMode values and of the mode comboboxes (the game

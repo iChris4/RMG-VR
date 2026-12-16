@@ -1384,6 +1384,48 @@ bool texturedRectPaletteMod(const GraphicsDrawer::TexturedRectParams & _params)
 	return true;
 }
 
+// VR: the N64 pixels a tile's texture repeats over along a rect, _step texels
+// a pixel; 0 when it does not repeat (no mask, or clamped)
+static f32 vrTilePeriod(u32 _mask, bool _clamp, bool _mirror, f32 _step)
+{
+	if (_mask == 0 || _clamp || !(std::fabs(_step) > 1e-6f))
+		return 0.0f;
+	const f32 texels = static_cast<f32>(1u << std::min(_mask, 15u)) * (_mirror ? 2.0f : 1.0f);
+	return texels / std::fabs(_step);
+}
+
+// The period of two textures together: the longer one when it is a multiple of the other
+static f32 vrCommonPeriod(f32 _a, f32 _b)
+{
+	if (_a <= 0.0f || _b <= 0.0f)
+		return 0.0f;
+	const f32 ratio = std::max(_a, _b) / std::min(_a, _b);
+	return std::fabs(ratio - std::round(ratio)) < 1e-3f * ratio ? std::max(_a, _b) : 0.0f;
+}
+
+// VR: the N64 pixels a textured rect's picture repeats over, across and down
+// (0: it does not), for the Tile background mode (vr::Stereo::placeRect)
+static void vrTexrectPeriod(const GraphicsDrawer::TexturedRectParams & _params, const CombinerProgram * _combiner,
+	f32 _period[2])
+{
+	_period[0] = _period[1] = 0.0f;
+	bool first = true;
+	for (u32 t = 0; t < 2; ++t) {
+		const gDPTile * tile = gSP.textureTile[t];
+		if (_combiner == nullptr || !_combiner->usesTile(t) || tile == nullptr)
+			continue;
+		// s steps dsdx a pixel across and t dtdy down; flipped, s goes down and t across
+		const f32 periodS = vrTilePeriod(tile->originalMaskS, tile->clamps != 0, tile->mirrors != 0,
+			_params.dsdx * calcShiftScaleS(*tile));
+		const f32 periodT = vrTilePeriod(tile->originalMaskT, tile->clampt != 0, tile->mirrort != 0,
+			_params.dtdy * calcShiftScaleT(*tile));
+		const f32 period[2] = { _params.flip ? periodT : periodS, _params.flip ? periodS : periodT };
+		for (u32 i = 0; i < 2; ++i)
+			_period[i] = first ? period[i] : vrCommonPeriod(_period[i], period[i]);
+		first = false;
+	}
+}
+
 // Special processing of textured rect.
 // Return true if actuial rendering is not necessary
 static bool(*texturedRectSpecial)(const GraphicsDrawer::TexturedRectParams & _params) = nullptr;
@@ -1585,8 +1627,11 @@ void GraphicsDrawer::drawTexturedRect(const TexturedRectParams & _params)
 
 	// VR: backgrounds at infinity, overlays on the virtual screen, sprites in
 	// the scene. A moved rect is no longer axis aligned: drawn directly.
+	f32 vrPeriod[2] = { 0.0f, 0.0f };
+	if (_params.texrectCmd)
+		vrTexrectPeriod(_params, pCurrentCombiner, vrPeriod);
 	const vr::Stereo::RectPlacement vrPlacement = _params.texrectCmd
-		? vr::Stereo::get().placeRect(m_rect, 4, nullptr, true) : vr::Stereo::RectPlacement::Unchanged;
+		? vr::Stereo::get().placeRect(m_rect, 4, nullptr, true, vrPeriod) : vr::Stereo::RectPlacement::Unchanged;
 	const bool vrPlaced = vrPlacement == vr::Stereo::RectPlacement::Infinity ||
 		vrPlacement == vr::Stereo::RectPlacement::Panel || vrPlacement == vr::Stereo::RectPlacement::Scene;
 	if (vrPlacement == vr::Stereo::RectPlacement::Hidden) {

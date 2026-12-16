@@ -41,8 +41,11 @@ namespace graphics {
 		f32 project[4];     // game camera tangent to picture pixel: x = t.x p0 + p1, y = t.y p2 + p3
 		f32 tangents[4];    // the background's window in tangents: x0, x1, y0, y1
 		f32 window[4];      // ... in picture pixels: x0, y0, x1, y1
-		s32 mode;           // 0: black around, 1: mean colour, 2: edges drawn out, 3: rows continued (dome)
+		s32 mode;           // 0: black around, 1: mean colour, 2: edges drawn out, 3: rows continued (dome),
+		                    // 4: the picture's repeating texture continued all around (tile)
 		f32 lod;            // mip level of the colour averages
+		f32 tile[4];        // mode 4: the picture's period in N64 pixels across and down (0: none down), and
+		                    // picture pixels a radian of yaw and of elevation from the camera's axis
 	};
 
 	class VRBackgroundShaderProgram : public ShaderProgram

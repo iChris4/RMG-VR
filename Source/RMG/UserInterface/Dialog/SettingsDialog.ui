@@ -2754,7 +2754,7 @@
                  <item>
                   <widget class="QComboBox" name="gameVRBackgroundModeComboBox">
                    <property name="toolTip">
-                    <string>How the view is filled around a background the game draws in 2D before its 3D (a sky), which covers only the part of the view the game's camera sees:&#10;Black: nothing around it&#10;Fill: its average colour&#10;Scale: the background enlarged by the background size, black around it&#10;Stretch: its edges drawn out&#10;Sphere: its rows continued around you, like a skybox</string>
+                    <string>How the view is filled around a background the game draws in 2D before its 3D (a sky), which covers only the part of the view the game's camera sees:&#10;Black: nothing around it&#10;Fill: its average colour&#10;Scale: the background enlarged by the background size, black around it&#10;Stretch: its edges drawn out&#10;Sphere: its rows continued around you, like a skybox&#10;Tile: a sky drawn with a repeating texture (clouds) continued all around you; other backgrounds as Sphere</string>
                    </property>
                    <item>
                     <property name="text">
@@ -2779,6 +2779,11 @@
                    <item>
                     <property name="text">
                      <string>Sphere</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>Tile</string>
                     </property>
                    </item>
                   </widget>

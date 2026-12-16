@@ -128,9 +128,12 @@ public:
 	// eyes see past them. _textured: a texture rectangle, else a fill
 	// rectangle. The rule of the rect's element (VRElements) comes before these.
 	// Scene: a sprite in the scene (see above), to draw with sceneRectDepth()
-	// as its prim depth.
+	// as its prim depth. _period: the N64 pixels a texture rectangle's picture
+	// repeats over, across and down (0: it does not), or null; a background
+	// keeps it for the Tile mode.
 	enum class RectPlacement { Unchanged, Infinity, Panel, Hidden, Scene };
-	RectPlacement placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured);
+	RectPlacement placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured,
+		const f32 * _period = nullptr);
 	// The last Scene rect's depth from the eye, as the game's prim depth
 	// (normalized, through the viewport): the depth image is the eye's.
 	f32 sceneRectDepth() const { return m_sceneRectDepth; }
@@ -160,8 +163,8 @@ public:
 	// At the start of a game frame: what the frame that ended drew.
 	FrameStats takeFrameStats();
 
-	// Backgrounds that fill the view (the Fill, Stretch and Sphere modes, see
-	// VRBackground) are drawn first in the game's picture, where the game drew
+	// Backgrounds that fill the view (the Fill, Stretch, Sphere and Tile modes,
+	// see VRBackground) are drawn first in the game's picture, where the game drew
 	// them, and warped into the eye's view once complete: at the walk's first
 	// 3D in the picture, or before the walk leaves the picture (its color
 	// image changes, the walk ends), which call this.
@@ -216,7 +219,8 @@ private:
 	void _countCamera(u32 _count);
 	void _countDepth(u32 _count);
 	void _takeReferences();
-	RectPlacement _placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured);
+	RectPlacement _placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured,
+		const f32 * _period);
 	// A texture rectangle drawn now is a sprite in the scene: its game clip
 	// depth w, from its prim depth (see above)
 	bool _spriteDepth(f32 & _w) const;
@@ -236,7 +240,8 @@ private:
 	bool _isInsetViewport() const;
 	// Backgrounds go into the picture first (see finishBackground)
 	bool _pictureBackground() const;
-	void _addBackground(const f32 _bounds[4]);
+	// _period: see placeRect (null: none)
+	void _addBackground(const f32 _bounds[4], const f32 * _period = nullptr);
 	void _warpBackground();
 
 	static constexpr int Bins = 96;   // log2(w) from -8 to 40 in steps of 0.5
@@ -294,6 +299,7 @@ private:
 	f32 m_backgroundBounds[4] = {};    // N64 pixels of the picture: x0, y0, x1, y1
 	f32 m_backgroundViewport[4] = {};  // the game's viewport then: vscale x, y, vtrans x, y
 	f32 m_backgroundPicture[2] = {};   // the picture's size, N64 pixels
+	f32 m_backgroundPeriod[2] = {};    // N64 pixels its picture repeats over, across and down (0: it does not)
 	u32 m_backgroundAddress = 0;       // its color image
 	f32 m_sceneRectDepth = 0.0f;       // see sceneRectDepth
 	// Virtual screen clip planes last given to the shaders (left, right, top, bottom)
