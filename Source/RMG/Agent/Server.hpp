@@ -96,6 +96,8 @@ class Server final
     u16 m_port = 0;
     std::string m_token;
     std::atomic<bool> m_stopping{false};
+    // the server holds the emulation thread's tick while it runs
+    bool m_tick = false;
 
     mutable std::mutex m_frontend_mutex;
     FrontendActions m_frontend_actions;
@@ -123,6 +125,7 @@ void RegisterMemoryTools(ToolRegistry& registry);
 void RegisterCodeTools(ToolRegistry& registry);
 void RegisterDebugTools(ToolRegistry& registry);
 void RegisterExperimentTools(ToolRegistry& registry);
+void RegisterReportTools(ToolRegistry& registry);
 
 // Drop what the agent set in the core when the server stops: its head pose and VR controller
 // inputs, the eye copies (VRTools.cpp), and its N64 controller inputs (InputTools.cpp).

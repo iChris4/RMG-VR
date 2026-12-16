@@ -13,6 +13,7 @@
 #include "Dialog/Cheats/CheatsDialog.hpp"
 #include "Dialog/SettingsDialog.hpp"
 #include "Dialog/RomInfoDialog.hpp"
+#include "Dialog/IssueReport/IssueReportWindow.hpp"
 #ifdef UPDATER
 #include "UserInterface/Dialog/Update/DownloadUpdateDialog.hpp"
 #include "UserInterface/Dialog/Update/InstallUpdateDialog.hpp"
@@ -885,6 +886,13 @@ void MainWindow::updateActions(bool inEmulation, bool isPaused)
     this->action_System_VRRecenter->setVisible(CoreHasVR());
     this->action_System_VRRecenter->setEnabled(inEmulation && CoreIsVREnabled());
     this->action_System_VRRecenter->setShortcut(QKeySequence(keyBinding));
+    // the menu entry shows the hotkey, which is an action of its own: in a VR session the hotkey
+    // saves a report at once, the menu always opens the window
+    keyBinding = QString::fromStdString(CoreSettingsGetStringValue(SettingsID::KeyBinding_IssueReport));
+    this->action_System_IssueReport->setText(keyBinding.isEmpty() ? "&Issue Report..." :
+        "&Issue Report...\t" + QKeySequence(keyBinding).toString(QKeySequence::NativeText));
+    this->action_IssueReport_Hotkey->setShortcut(QKeySequence(keyBinding));
+    this->action_IssueReport_Hotkey->setEnabled(inEmulation);
     keyBinding = QString::fromStdString(CoreSettingsGetStringValue(SettingsID::KeyBinding_LimitFPS));
     this->action_System_LimitFPS->setEnabled(inEmulation && !CoreHasInitNetplay());
     this->action_System_LimitFPS->setShortcut(QKeySequence(keyBinding));
@@ -1142,11 +1150,16 @@ void MainWindow::initializeActions(void)
     this->action_Audio_DecreaseVolume->setEnabled(false);
     this->action_Audio_ToggleVolumeMute->setEnabled(false);
 
+    // Issue Report's hotkey (System > Issue Report shows it)
+    this->action_IssueReport_Hotkey = new QAction(this);
+    this->action_IssueReport_Hotkey->setEnabled(false);
+
     // because these are hotkey exclusive actions,
     // we only have to add them once
     this->addAction(this->action_Audio_IncreaseVolume);
     this->addAction(this->action_Audio_DecreaseVolume);
     this->addAction(this->action_Audio_ToggleVolumeMute);
+    this->addAction(this->action_IssueReport_Hotkey);
 }
 
 
@@ -1287,6 +1300,8 @@ void MainWindow::connectActionSignals(void)
     connect(this->action_System_Screenshot, &QAction::triggered, this,
             &MainWindow::on_Action_System_Screenshot);
     connect(this->action_System_VRRecenter, &QAction::triggered, this, &MainWindow::on_Action_System_VRRecenter);
+    connect(this->action_System_IssueReport, &QAction::triggered, this, &MainWindow::on_Action_System_IssueReport);
+    connect(this->action_IssueReport_Hotkey, &QAction::triggered, this, &MainWindow::on_Action_IssueReport_Hotkey);
     connect(this->action_System_LimitFPS, &QAction::triggered, this, &MainWindow::on_Action_System_LimitFPS);
     connect(this->action_System_SaveState, &QAction::triggered, this, &MainWindow::on_Action_System_SaveState);
     connect(this->action_System_SaveAs, &QAction::triggered, this, &MainWindow::on_Action_System_SaveAs);
@@ -1818,6 +1833,82 @@ void MainWindow::on_Action_System_VRRecenter(void)
     {
         this->showErrorMessage("CoreVRRecenter() Failed", QString::fromStdString(CoreGetError()));
     }
+}
+
+Dialog::IssueReportWindow* MainWindow::getIssueReportWindow(void)
+{
+    if (this->issueReportWindow != nullptr)
+    {
+        return this->issueReportWindow;
+    }
+
+    Dialog::IssueReportWindow::Actions actions;
+    // the ROM browser's file with this MD5
+    actions.findRom = [this](const std::string& md5) -> std::string
+    {
+        const QString wanted = QString::fromStdString(md5);
+        if (wanted.isEmpty())
+        {
+            return {};
+        }
+        const QMap<QString, CoreRomSettings> roms = this->ui_Widget_RomBrowser->GetModelData();
+        for (auto it = roms.cbegin(); it != roms.cend(); ++it)
+        {
+            if (QString::fromStdString(it.value().MD5).compare(wanted, Qt::CaseInsensitive) == 0)
+            {
+                return it.key().toStdString();
+            }
+        }
+        return {};
+    };
+    // stops the game that runs (the window asked), then starts the ROM
+    actions.boot = [this](const std::string& path)
+    {
+        if (this->emulationThread->isRunning())
+        {
+            this->on_Action_System_Shutdown();
+            while (this->emulationThread->isRunning())
+            {
+                QCoreApplication::processEvents();
+            }
+        }
+        this->launchEmulationThread(QString::fromStdString(path));
+    };
+
+    this->issueReportWindow = new Dialog::IssueReportWindow(std::move(actions), this);
+    // the hotkey's report in the headset: a line, no dialog (the headset shows it too)
+    connect(this->issueReportWindow, &Dialog::IssueReportWindow::QuickReportDone, this,
+            [this](bool, QString message)
+    {
+        OnScreenDisplaySetMessage(message.toStdString());
+        if (this->ui_ShowStatusbar)
+        {
+            this->ui_StatusBar_Label->setText(message);
+            if (this->ui_ResetStatusBarTimerId != 0)
+            {
+                this->killTimer(this->ui_ResetStatusBarTimerId);
+            }
+            this->ui_ResetStatusBarTimerId = this->startTimer(this->ui_StatusBarTimerTimeout * 1000);
+        }
+    });
+    return this->issueReportWindow;
+}
+
+void MainWindow::on_Action_System_IssueReport(void)
+{
+    this->getIssueReportWindow()->OpenAndCapture();
+}
+
+void MainWindow::on_Action_IssueReport_Hotkey(void)
+{
+    Dialog::IssueReportWindow* window = this->getIssueReportWindow();
+    // in the headset: saved at once, notes later on the desktop
+    if (IssueReport::IsVRSessionShowingPictures() && !window->isActiveWindow())
+    {
+        window->StartQuickReport();
+        return;
+    }
+    window->OpenAndCapture();
 }
 
 void MainWindow::on_Action_System_LimitFPS(void)

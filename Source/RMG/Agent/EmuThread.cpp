@@ -23,6 +23,30 @@ EmuThread& EmuThread::Get()
     return thread;
 }
 
+bool EmuThread::Acquire()
+{
+    std::lock_guard lock(m_users_mutex);
+    if (m_users == 0 && !Install())
+    {
+        return false;
+    }
+    m_users++;
+    return true;
+}
+
+void EmuThread::Release()
+{
+    std::lock_guard lock(m_users_mutex);
+    if (m_users == 0)
+    {
+        return;
+    }
+    if (--m_users == 0)
+    {
+        Uninstall();
+    }
+}
+
 bool EmuThread::Install()
 {
     if (m_installed.load())

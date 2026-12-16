@@ -862,6 +862,27 @@
                     </layout>
                    </item>
                    <item>
+                    <layout class="QHBoxLayout" name="issueReportKeyLayout">
+                     <item>
+                      <widget class="QLabel" name="issueReportKeyLabel">
+                       <property name="toolTip">
+                        <string>In a VR session: saves an issue report at once (notes later) and resumes. Otherwise: opens the Issue Report window and captures the frame</string>
+                       </property>
+                       <property name="text">
+                        <string>Issue Report</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="KeybindButton" name="issueReportKeyButton">
+                       <property name="text">
+                        <string/>
+                       </property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                   <item>
                     <layout class="QHBoxLayout" name="horizontalLayout_78">
                      <item>
                       <widget class="QLabel" name="label_75">

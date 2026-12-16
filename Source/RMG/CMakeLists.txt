@@ -65,6 +65,8 @@ set(RMG_SOURCES
     UserInterface/Dialog/AboutDialog.ui
     UserInterface/Dialog/LogDialog.cpp
     UserInterface/Dialog/LogDialog.ui
+    UserInterface/Dialog/IssueReport/IssueReportWindow.cpp
+    UserInterface/Dialog/IssueReport/ReportImageView.cpp
     UserInterface/NoFocusDelegate.cpp
     UserInterface/EventFilter.cpp
     UserInterface/UIResources.rc
@@ -118,6 +120,8 @@ add_library(RMG-Agent STATIC
     Agent/Frontend.cpp
     Agent/HttpServer.cpp
     Agent/Instructions.cpp
+    Agent/IssueReport/Report.cpp
+    Agent/IssueReport/ReportCapture.cpp
     Agent/LogBuffer.cpp
     Agent/McpServer.cpp
     Agent/PointerScan.cpp
@@ -133,6 +137,7 @@ add_library(RMG-Agent STATIC
     Agent/Tools/InputTools.cpp
     Agent/Tools/LogTools.cpp
     Agent/Tools/MemoryTools.cpp
+    Agent/Tools/ReportTools.cpp
     Agent/Tools/ScreenshotTools.cpp
     Agent/Tools/VRTools.cpp
 )

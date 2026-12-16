@@ -15,6 +15,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -23,6 +24,7 @@
 #include <regex>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Common.hpp"
@@ -213,6 +215,17 @@ void LoadAgentState(const std::string& label);
 void SaveAgentState(const std::string& label);
 // Whether the agent savestate `label` exists for this game.
 bool HasAgentState(const std::string& label);
+// Saves or loads a savestate file (an issue report's state.sav); paused, one frame is stepped. Throws ToolError.
+void SaveStateFile(const std::filesystem::path& path);
+void LoadStateFile(const std::filesystem::path& path);
+
+// ---- VR settings (VRTools.cpp), UI thread ----
+
+// Every VR setting as "VR.<key> = value" (the [VR] section) and "Game.VR_<key> = value" (the game's keys
+// under its MD5 section, "not set" when absent), in list_vr_settings' order.
+std::vector<std::pair<std::string, std::string>> GetVRSettingValues(const std::string& game_section);
+// The keys the agent changed and did not save, "VR.UnitsPerMeter, Game.VR_Mode"; empty when none.
+std::string DescribeUnsavedVRSettings();
 
 // ---- test runs (CodeTools.cpp) ----
 
