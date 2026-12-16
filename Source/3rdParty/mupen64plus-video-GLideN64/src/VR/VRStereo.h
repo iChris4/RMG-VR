@@ -28,6 +28,14 @@
 // 3D drawn into a small viewport (OoT's A button) is part of the 2D layer and
 // goes on the virtual screen too. Both placements are linear maps of the
 // game's clip position, so billboard offsets follow their anchor exactly.
+//
+// Sprites in the scene. A texture rectangle drawn after the 3D at a depth of
+// its own (prim depth) and hidden by what is in front of it (depth compare)
+// is part of the scene: Rayman 2's lums and Murphy's eyes. Its depth gives
+// its distance from the game camera through the scene's depth mapping,
+//   z/w = -A + k B / w,  so  w = k B / (z/w + A)
+// (z/w from the prim depth through the viewport), and it is placed there,
+// facing the game camera as the game drew it, and depth tested from the eye.
 
 #include "Types.h"
 
@@ -113,14 +121,19 @@ public:
 	void setNegatedY(bool _negated) { m_negatedY = _negated; }
 
 	// A texture or fill rectangle the game drew, in N64 pixels of the color
-	// image (see the 2D rules above). Infinity, Panel: moved, the vertices are
-	// now homogeneous. _fillColor: a fill mode rectangle's color (RGBA), else
-	// null. Full width fill mode strips are clears; black ones at the top or
-	// bottom after the scene are letterbox bars, hidden since the eyes see past
-	// them. _textured: a texture rectangle, else a fill rectangle. The rule of
-	// the rect's element (VRElements) comes before these.
-	enum class RectPlacement { Unchanged, Infinity, Panel, Hidden };
+	// image (see the 2D rules above). Infinity, Panel, Scene: moved, the
+	// vertices are now homogeneous. _fillColor: a fill mode rectangle's color
+	// (RGBA), else null. Full width fill mode strips are clears; black ones at
+	// the top or bottom after the scene are letterbox bars, hidden since the
+	// eyes see past them. _textured: a texture rectangle, else a fill
+	// rectangle. The rule of the rect's element (VRElements) comes before these.
+	// Scene: a sprite in the scene (see above), to draw with sceneRectDepth()
+	// as its prim depth.
+	enum class RectPlacement { Unchanged, Infinity, Panel, Hidden, Scene };
 	RectPlacement placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured);
+	// The last Scene rect's depth from the eye, as the game's prim depth
+	// (normalized, through the viewport): the depth image is the eye's.
+	f32 sceneRectDepth() const { return m_sceneRectDepth; }
 
 	// Draw time, for triangles drawn into an immersive picture: the rule of
 	// their element (VRElements) may place them elsewhere than where they went
@@ -204,6 +217,12 @@ private:
 	void _countDepth(u32 _count);
 	void _takeReferences();
 	RectPlacement _placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured);
+	// A texture rectangle drawn now is a sprite in the scene: its game clip
+	// depth w, from its prim depth (see above)
+	bool _spriteDepth(f32 & _w) const;
+	// A point of the picture (game NDC) at game clip depth _w, as the scene's
+	// camera _p saw it, from the eye: eye clip space (x, y, w; Y up)
+	void _sceneToEye(const GameProjection & _p, f32 _ndcX, f32 _ndcY, f32 _w, f32 & _x, f32 & _y, f32 & _eyeW) const;
 	// Game clip position (x, y, w) to the full picture's clip position, as
 	// the game's viewport put it there: whole view placement of draws in any viewport.
 	void _wholeViewMap(f32 _map[3][3]) const;
@@ -276,6 +295,7 @@ private:
 	f32 m_backgroundViewport[4] = {};  // the game's viewport then: vscale x, y, vtrans x, y
 	f32 m_backgroundPicture[2] = {};   // the picture's size, N64 pixels
 	u32 m_backgroundAddress = 0;       // its color image
+	f32 m_sceneRectDepth = 0.0f;       // see sceneRectDepth
 	// Virtual screen clip planes last given to the shaders (left, right, top, bottom)
 	f32 m_clipPlanes[4][4] = { { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 } };
 

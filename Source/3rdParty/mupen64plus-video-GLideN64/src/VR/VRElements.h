@@ -6,8 +6,10 @@
 // the texture and combiner it uses, and whether the frame's 3D came before it.
 // A rule overrides the automatic placement of 2D (VRStereo) for the draws that
 // match it: on the virtual screen, at infinity as a background, over the whole
-// view as the game drew it, or hidden. Rules are kept per game in
-// <user config>/GLideN64-VR/<ROM name>.ini.
+// view as the game drew it, or hidden. A rule may also ask the draw's depth
+// compare (the render mode's Z_CMP) to be on or off: Rayman 2's dialogue
+// letters share their combiner with its water, which compares depth. Rules
+// are kept per game in <user config>/GLideN64-VR/<ROM name>.ini.
 //
 // The game's settings (background mode and size, world scale) are kept with
 // the frontend's settings for the game, in its section of the core config
@@ -65,6 +67,9 @@ enum class Placement : u8
 };
 
 enum class Match : u8 { TextureCombiner = 0, Texture, Combiner, Count };
+
+// A rule's condition on the draw's depth compare (VRAGENT_DEPTH_*)
+enum class DepthFilter : u8 { Any = 0, On, Off, Count };
 
 // How a background fills the view outside the game camera's window.
 enum class BackgroundMode : u8
@@ -129,6 +134,9 @@ public:
 	bool pickerOn() const { return m_picker; }
 	bool overlayOn() const;
 	void status(std::vector<std::string> & _lines) const;
+	// A notice of the frontend's (an issue report saved), shown like the
+	// picker's for _duration milliseconds
+	void notice(const std::string & _text, u32 _duration);
 
 	// The agent's side (VRAgentApi.h)
 	bool gameStarted() const { return !m_romName.empty(); }
@@ -141,7 +149,7 @@ public:
 	u32 frames() const { return m_frames; }
 	void agentRules(std::vector<vragent_rule> & _rules) const;
 	// Placement::Auto removes the signature's rule
-	void agentSetRule(const Signature & _signature, Match _match, Placement _placement);
+	void agentSetRule(const Signature & _signature, Match _match, Placement _placement, DepthFilter _depth);
 	// 0, VRAGENT_ERROR_STATE (no rules file) or VRAGENT_ERROR_IO
 	int agentSave();
 	void agentDiscard();
@@ -154,7 +162,10 @@ private:
 		Signature signature;
 		Match match = Match::TextureCombiner;
 		Placement placement = Placement::Auto;
+		DepthFilter depth = DepthFilter::Any;
 		bool edited = false;   // an agent edit, not saved
+
+		bool matches(const Signature & _draw, bool _depthCompare) const;
 	};
 	struct Entry
 	{
@@ -162,6 +173,7 @@ private:
 		u32 draws = 0;
 		Placement automatic = Placement::Auto;
 		f32 bounds[4] = {};
+		bool depthCompare = false;   // its first draw's
 	};
 
 	// _tile: the tile whose texture is in the signature, -1 none
@@ -174,7 +186,7 @@ private:
 	void _dropEdits();
 	// After the picker saved: what the file has
 	void _savedByPicker();
-	const Rule * _rule(const Signature & _draw) const;
+	const Rule * _rule(const Signature & _draw, bool _depthCompare) const;
 	Rule * _exactRule(const Signature & _signature);
 	void _sortRules();
 	bool _listed(const Entry & _entry) const;

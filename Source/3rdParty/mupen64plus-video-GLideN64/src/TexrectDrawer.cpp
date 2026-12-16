@@ -12,6 +12,7 @@
 #include "VI.h"
 #include "FrameBuffer.h"
 #include "TexrectDrawer.h"
+#include "VR/VRAgent.h"
 
 using namespace graphics;
 
@@ -467,6 +468,8 @@ bool TexrectDrawer::draw()
 
 	m_pBuffer = frameBufferList().getCurrent();
 	_setDrawBuffer();
+	// VR: the batch counts as the last rect added to it
+	vr::Agent::get().afterDraw();
 
 	m_numRects = 0;
 	m_vecRectCoords.clear();

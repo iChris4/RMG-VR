@@ -102,6 +102,25 @@ const char * _matchText(Match _match)
 	}
 }
 
+// A rule's depth filter in the rules file: a seventh field, absent for Any
+const char * _depthName(DepthFilter _depth)
+{
+	switch (_depth) {
+	case DepthFilter::On: return "DepthCompareOn";
+	case DepthFilter::Off: return "DepthCompareOff";
+	default: return "";
+	}
+}
+
+const char * _depthText(DepthFilter _depth)
+{
+	switch (_depth) {
+	case DepthFilter::On: return ", z on";
+	case DepthFilter::Off: return ", z off";
+	default: return "";
+	}
+}
+
 // A 64-bit key in 8 hex digits, for the picker's text
 u32 _short(u64 _value)
 {
@@ -204,6 +223,13 @@ bool Signature::matches(const Signature & _draw, Match _match) const
 	case Match::Combiner: return combiner == _draw.combiner;
 	default: return texture == _draw.texture && combiner == _draw.combiner;
 	}
+}
+
+bool Elements::Rule::matches(const Signature & _draw, bool _depthCompare) const
+{
+	if (depth != DepthFilter::Any && (depth == DepthFilter::On) != _depthCompare)
+		return false;
+	return signature.matches(_draw, match);
 }
 
 Elements & Elements::get()
@@ -335,9 +361,9 @@ void Elements::_load()
 				m_haveCameraForward = true;
 			}
 		} else if (section == "[Elements]") {
-			// kind after3D texture combiner match placement
+			// kind after3D texture combiner match placement [depth filter]
 			std::stringstream fields(line);
-			std::string kind, texture, combiner, match, placement;
+			std::string kind, texture, combiner, match, placement, depth;
 			int after3D = 0;
 			if (!(fields >> kind >> after3D >> texture >> combiner >> match >> placement))
 				continue;
@@ -347,6 +373,8 @@ void Elements::_load()
 				!_parse(placement, _placementCount(), _placementName, rule.placement) ||
 				rule.placement == Placement::Auto)
 				continue;
+			if (fields >> depth && !_parse(depth, DepthFilter::Count, _depthName, rule.depth))
+				continue;   // a filter this build doesn't know: not the rule it was
 			rule.signature.after3D = after3D != 0;
 			rule.signature.texture = std::strtoull(texture.c_str(), nullptr, 16);
 			rule.signature.combiner = std::strtoull(combiner.c_str(), nullptr, 16);
@@ -388,11 +416,12 @@ bool Elements::_save(const std::vector<Rule> & _rules) const
 		}
 	}
 	file << "[Elements]\n";
-	file << "# kind after3D texture combiner match placement\n";
+	file << "# kind after3D texture combiner match placement [DepthCompareOn|DepthCompareOff]\n";
 	for (const Rule & rule : _rules) {
-		std::snprintf(text, sizeof(text), "%s %d %016" PRIX64 " %016" PRIX64 " %s %s\n", _kindName(rule.signature.kind),
+		std::snprintf(text, sizeof(text), "%s %d %016" PRIX64 " %016" PRIX64 " %s %s%s%s\n", _kindName(rule.signature.kind),
 			rule.signature.after3D ? 1 : 0, rule.signature.texture, rule.signature.combiner,
-			_matchName(rule.match), _placementName(rule.placement));
+			_matchName(rule.match), _placementName(rule.placement), rule.depth != DepthFilter::Any ? " " : "",
+			_depthName(rule.depth));
 		file << text;
 	}
 	file.close();
@@ -483,6 +512,12 @@ void Elements::_notice(const char * _format, ...)
 	LOG(LOG_MINIMAL, "%s", text);   // the notices start with "VR"
 }
 
+void Elements::notice(const std::string & _text, u32 _duration)
+{
+	m_notice = _text.substr(0, 159);
+	m_noticeUntil = _milliseconds() + _duration;
+}
+
 bool Elements::overlayOn() const
 {
 	return m_picker || (!m_notice.empty() && _milliseconds() < m_noticeUntil);
@@ -490,18 +525,22 @@ bool Elements::overlayOn() const
 
 // ---------------------------------------------------------------- rules
 
-// Rules matching more of the signature come first
+// Rules matching more of the signature come first; with the same match, those
+// with a depth filter
 void Elements::_sortRules()
 {
-	std::stable_sort(m_rules.begin(), m_rules.end(), [](const Rule & _a, const Rule & _b) {
-		return static_cast<u32>(_a.match) < static_cast<u32>(_b.match);
+	auto key = [](const Rule & _rule) {
+		return static_cast<u32>(_rule.match) * 2 + (_rule.depth == DepthFilter::Any ? 1 : 0);
+	};
+	std::stable_sort(m_rules.begin(), m_rules.end(), [&key](const Rule & _a, const Rule & _b) {
+		return key(_a) < key(_b);
 	});
 }
 
-const Elements::Rule * Elements::_rule(const Signature & _draw) const
+const Elements::Rule * Elements::_rule(const Signature & _draw, bool _depthCompare) const
 {
 	for (const Rule & rule : m_rules) {
-		if (rule.signature.matches(_draw, rule.match))
+		if (rule.matches(_draw, _depthCompare))
 			return &rule;
 	}
 	return nullptr;
@@ -566,6 +605,7 @@ Placement Elements::draw(ElementKind _kind, bool _after3D, bool _leftEye, Placem
 {
 	int tile = -1;
 	const Signature signature = _signature(_kind, _after3D, &tile);
+	const bool depthCompare = gDP.otherMode.depthCompare != 0;
 
 	if (_leftEye) {
 		Entry * entry = nullptr;
@@ -580,6 +620,7 @@ Placement Elements::draw(ElementKind _kind, bool _after3D, bool _leftEye, Placem
 			entry = &m_frame.back();
 			entry->signature = signature;
 			entry->automatic = _automatic;
+			entry->depthCompare = depthCompare;
 			entry->bounds[0] = entry->bounds[1] = 1e9f;
 			entry->bounds[2] = entry->bounds[3] = -1e9f;
 		}
@@ -594,12 +635,13 @@ Placement Elements::draw(ElementKind _kind, bool _after3D, bool _leftEye, Placem
 		}
 	}
 
-	const Rule * rule = _rule(signature);
+	const Rule * rule = _rule(signature, depthCompare);
 	Placement result = rule != nullptr ? rule->placement : Placement::Auto;
 	const bool previewed = Agent::get().previewHides(signature);
 	if (previewed)
 		result = Placement::Hidden;
-	if (_leftEye && Agent::get().recording())
+	Agent & agent = Agent::get();
+	if (_leftEye && agent.recording())
 		_record(signature, tile, _automatic, rule, previewed, result, _bounds, _vertices);
 
 	// The picked element blinks, with all the draws its rule would match
@@ -611,9 +653,11 @@ Placement Elements::draw(ElementKind _kind, bool _after3D, bool _leftEye, Placem
 				break;
 			}
 		}
-		if (m_selected.matches(signature, picked != nullptr ? picked->match : m_match))
+		if (picked != nullptr ? picked->matches(signature, depthCompare) : m_selected.matches(signature, m_match))
 			result = Placement::Hidden;
 	}
+	if (agent.recording())
+		agent.noteDraw(_leftEye, result != Placement::Hidden);
 	return result;
 }
 
@@ -793,6 +837,7 @@ void Elements::_applyEdits()
 		}
 		rule->match = edit.match;
 		rule->placement = edit.placement;
+		rule->depth = edit.depth;
 		rule->edited = true;
 	}
 	_sortRules();
@@ -825,6 +870,7 @@ void Elements::agentRules(std::vector<vragent_rule> & _rules) const
 		rule.match = static_cast<int32_t>(_rule.match);
 		rule.placement = static_cast<int32_t>(_placement);
 		rule.origin = _origin;
+		rule.depth = static_cast<int32_t>(_rule.depth);
 		_rules.push_back(rule);
 	};
 	for (const Rule & rule : m_rules)
@@ -839,7 +885,7 @@ void Elements::agentRules(std::vector<vragent_rule> & _rules) const
 	}
 }
 
-void Elements::agentSetRule(const Signature & _signature, Match _match, Placement _placement)
+void Elements::agentSetRule(const Signature & _signature, Match _match, Placement _placement, DepthFilter _depth)
 {
 	const Rule * file = nullptr;
 	for (const Rule & rule : m_fileRules) {
@@ -848,7 +894,7 @@ void Elements::agentSetRule(const Signature & _signature, Match _match, Placemen
 	}
 	// An edit that gives the file's rule back is none
 	const bool asFile = _placement == Placement::Auto ? file == nullptr
-		: file != nullptr && file->match == _match && file->placement == _placement;
+		: file != nullptr && file->match == _match && file->placement == _placement && file->depth == _depth;
 	auto edit = std::find_if(m_edits.begin(), m_edits.end(),
 		[&_signature](const Rule & _rule) { return _rule.signature == _signature; });
 	if (asFile) {
@@ -857,11 +903,13 @@ void Elements::agentSetRule(const Signature & _signature, Match _match, Placemen
 	} else if (edit != m_edits.end()) {
 		edit->match = _match;
 		edit->placement = _placement;
+		edit->depth = _depth;
 	} else {
 		Rule added;
 		added.signature = _signature;
 		added.match = _match;
 		added.placement = _placement;
+		added.depth = _depth;
 		added.edited = true;
 		m_edits.push_back(added);
 	}
@@ -999,7 +1047,7 @@ void Elements::_logList() const
 	u32 index = 0;
 	for (const Entry & entry : m_last) {
 		const Signature & s = entry.signature;
-		const Rule * rule = _rule(s);
+		const Rule * rule = _rule(s, entry.depthCompare);
 		LOG(LOG_MINIMAL, "VR:  element %u: %s %s %016" PRIX64 " %016" PRIX64 ", %u draws, %.0f,%.0f - %.0f,%.0f, auto %s%s%s",
 			++index, _kindName(s.kind), s.after3D ? "after3D" : "before3D", s.texture, s.combiner, entry.draws,
 			entry.bounds[0], entry.bounds[1], entry.bounds[2], entry.bounds[3], _placementName(entry.automatic),
@@ -1049,11 +1097,11 @@ void Elements::status(std::vector<std::string> & _lines) const
 			if (r.signature == s)
 				exact = &r;
 		}
-		const Rule * applied = _rule(s);
+		const Rule * applied = _rule(s, entry != nullptr && entry->depthCompare);
 		const Placement automatic = entry != nullptr ? entry->automatic : Placement::Auto;
 		if (exact != nullptr) {
-			std::snprintf(text, sizeof(text), "place: %s (rule on %s, auto %s)", _placementText(exact->placement),
-				_matchText(exact->match), _placementText(automatic));
+			std::snprintf(text, sizeof(text), "place: %s (rule on %s%s, auto %s)", _placementText(exact->placement),
+				_matchText(exact->match), _depthText(exact->depth), _placementText(automatic));
 		} else if (applied != nullptr) {
 			std::snprintf(text, sizeof(text), "place: %s (other rule, auto %s)", _placementText(applied->placement),
 				_placementText(automatic));
