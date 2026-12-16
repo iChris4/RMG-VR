@@ -26,7 +26,8 @@ private:
 	RDRAMtoColorBuffer();
 	RDRAMtoColorBuffer(const RDRAMtoColorBuffer &) = delete;
 
-	void _copyFromRDRAM(u32 _height, bool _fullAlpha);
+	// false when nothing was drawn (no staging buffer, or the RDRAM area was all zero)
+	bool _copyFromRDRAM(u32 _height, bool _fullAlpha);
 	void reset();
 
 	class Cleaner
