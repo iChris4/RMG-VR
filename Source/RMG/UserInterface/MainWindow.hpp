@@ -166,6 +166,7 @@ class MainWindow : public QMainWindow, private Ui::MainWindow
     void connectActionSignals(void);
     void updateActions(bool inEmulation, bool isPaused);
     void updateSaveStateSlotActions(bool inEmulation, bool isPaused);
+    void showSettingsDialog(bool vrTab);
 
     void addActions(void);
     void removeActions(void);
@@ -214,6 +215,7 @@ class MainWindow : public QMainWindow, private Ui::MainWindow
     void on_Action_System_Exit(void);
 
     void on_Action_Settings_Graphics(void);
+    void on_Action_Settings_VR(void);
     void on_Action_Settings_Audio(void);
     void on_Action_Settings_Rsp(void);
     void on_Action_Settings_Input(void);
