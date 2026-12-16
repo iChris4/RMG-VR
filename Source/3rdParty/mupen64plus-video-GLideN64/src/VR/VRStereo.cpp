@@ -17,6 +17,7 @@
 #include "RSP.h"
 #include "Log.h"
 #include "VI.h"
+#include "VR/VRAgent.h"
 #include "VR/VRBackground.h"
 #include "VR/VRElements.h"
 #include "VR/VRPresenter.h"
@@ -104,6 +105,7 @@ void Stereo::setEye(Eye _eye)
 	// The shader viewport and the scissor depend on the kind of walk
 	gSP.changed |= CHANGED_VIEWPORT;
 	gDP.changed |= CHANGED_SCISSOR;
+	Agent::get().walkStarted(_eye);
 }
 
 // --------------------------------------------------------------- analysis
@@ -491,7 +493,8 @@ Stereo::RectPlacement Stereo::placeRect(RectVertex * _vertices, u32 _count, cons
 		_perspectiveSeen() ? ", after 3D" : "",
 		placement == RectPlacement::Hidden ? "hidden" :
 		(placement == RectPlacement::Unchanged ? "whole view" :
-		(placement == RectPlacement::Panel ? "on the screen" : "at infinity")));
+		(placement == RectPlacement::Panel ? "on the screen" :
+		(placement == RectPlacement::Scene ? "in the scene" : "at infinity"))));
 	return placement;
 }
 
@@ -525,12 +528,17 @@ Stereo::RectPlacement Stereo::_placeRect(RectVertex * _vertices, u32 _count, con
 		automatic = overlay && black && edge && maxY - minY < pictureHeight * 0.25f
 			? RectPlacement::Hidden : RectPlacement::Unchanged;
 	}
+	// A sprite in the scene (see the header)
+	f32 spriteW = 0.0f;
+	if (automatic == RectPlacement::Panel && _textured && _spriteDepth(spriteW))
+		automatic = RectPlacement::Scene;
 
 	// The element's rule comes first
 	const f32 bounds[4] = { minX, minY, maxX, maxY };
 	const Placement automaticPlacement = automatic == RectPlacement::Panel ? Placement::Screen
 		: (automatic == RectPlacement::Infinity ? Placement::Background
-		: (automatic == RectPlacement::Hidden ? Placement::Hidden : Placement::WholeView));
+		: (automatic == RectPlacement::Hidden ? Placement::Hidden
+		: (automatic == RectPlacement::Scene ? Placement::Scene : Placement::WholeView)));
 	RectPlacement placement = automatic;
 	switch (Elements::get().draw(_textured ? ElementKind::TexRect : ElementKind::FillRect, overlay, m_eye == Eye::Left,
 		automaticPlacement, bounds, _count)) {
@@ -540,7 +548,7 @@ Stereo::RectPlacement Stereo::_placeRect(RectVertex * _vertices, u32 _count, con
 	case Placement::Hidden: placement = RectPlacement::Hidden; break;
 	default: break;
 	}
-	if (placement != RectPlacement::Panel && placement != RectPlacement::Infinity)
+	if (placement != RectPlacement::Panel && placement != RectPlacement::Infinity && placement != RectPlacement::Scene)
 		return placement;
 	if (placement == RectPlacement::Infinity && _pictureBackground()) {
 		// In the picture first, where the game drew it. Black strips at its
@@ -565,6 +573,30 @@ Stereo::RectPlacement Stereo::_placeRect(RectVertex * _vertices, u32 _count, con
 	// takes pixels): Y down
 	const f32 halfWidth = pictureWidth * 0.5f;
 	const f32 halfHeight = pictureHeight * 0.5f;
+	if (placement == RectPlacement::Scene) {
+		// Depth as the scene's from the eye, z = -A w + k B; the depth image
+		// holds z/w through the viewport, as prim depth is given
+		const GameProjection & p = m_reference;
+		for (u32 i = 0; i < _count; ++i) {
+			RectVertex & vtx = _vertices[i];
+			f32 x, y, w;
+			_sceneToEye(p, (vtx.x - vtrans[0]) / vscale[0], (vtrans[1] - vtx.y) / vscale[1], spriteW, x, y, w);
+			vtx.x = halfWidth * (w + x);
+			vtx.y = halfHeight * (w - y);
+			vtx.z = -p.A * w + p.k * p.B;
+			vtx.w = w;
+		}
+		// One depth for the whole sprite, its centre's: the shaders take prim
+		// depth as the fragment's
+		f32 x, y, w;
+		_sceneToEye(p, ((minX + maxX) * 0.5f - vtrans[0]) / vscale[0], (vtrans[1] - (minY + maxY) * 0.5f) / vscale[1],
+			spriteW, x, y, w);
+		const f32 depthScale = RSP.LLE ? 0.5f : gSP.viewport.vscale[2];
+		const f32 depthTrans = RSP.LLE ? 0.5f : gSP.viewport.vtrans[2];
+		const f32 ndcZ = w > 0.0f ? -p.A + p.k * p.B / w : 1.0f;
+		m_sceneRectDepth = std::min(1.0f, std::max(0.0f, ndcZ * depthScale + depthTrans));
+		return placement;
+	}
 	for (u32 i = 0; i < _count; ++i) {
 		RectVertex & vtx = _vertices[i];
 		f32 x, y, w;
@@ -579,6 +611,53 @@ Stereo::RectPlacement Stereo::_placeRect(RectVertex * _vertices, u32 _count, con
 		vtx.w = w;
 	}
 	return placement;
+}
+
+bool Stereo::_spriteDepth(f32 & _w) const
+{
+	// Prim depth, tested against the scene's (1 and 2 cycle modes have depth)
+	if (gDP.otherMode.depthSource != G_ZS_PRIM || gDP.otherMode.depthCompare == 0 ||
+		gDP.otherMode.cycleType > G_CYC_2CYCLE)
+		return false;
+	// The scene's camera with its depth offset, from the last frame with 3D
+	const GameProjection & p = m_reference;
+	if (!p.valid || p.B == 0.0f)
+		return false;
+	const f32 depthScale = RSP.LLE ? 0.5f : gSP.viewport.vscale[2];
+	const f32 depthTrans = RSP.LLE ? 0.5f : gSP.viewport.vtrans[2];
+	if (!(std::fabs(depthScale) > 1e-6f))
+		return false;
+	// At the near plane it is in front of everything: 2D drawn that way
+	if (gDP.primDepth.z <= depthTrans - std::fabs(depthScale) + 1.0f / 1024.0f)
+		return false;
+	const f32 ndcZ = (gDP.primDepth.z - depthTrans) / depthScale;
+	const f32 w = p.k * p.B / (ndcZ + p.A);
+	if (!std::isfinite(w) || !(w > 0.0f))
+		return false;
+	_w = w;
+	return true;
+}
+
+// As _sceneVertices does for a vertex at game clip position (ndc w, w), with
+// the eye transform of _p (its k scales the eye's offset into clip units)
+void Stereo::_sceneToEye(const GameProjection & _p, f32 _ndcX, f32 _ndcY, f32 _w, f32 & _x, f32 & _y,
+	f32 & _eyeW) const
+{
+	const EyeView & eye = m_immersive.eyes[m_eye == Eye::Left ? 0 : 1];
+	const f32 flipY = gSP.viewport.vscale[1] < 0.0f ? -1.0f : 1.0f;
+	const f32 d[3] = { (_ndcX + _p.ox) * _w / _p.sx, flipY * (_ndcY + _p.oy) * _w / _p.sy, -_w };
+	const f32 scale = _p.k * m_immersive.unitsPerMeter;
+	f32 q[3];
+	for (int j = 0; j < 3; ++j) {
+		const f32 tau = -scale * (eye.position[0] * eye.rotation[0][j] + eye.position[1] * eye.rotation[1][j] +
+			eye.position[2] * eye.rotation[2][j]);
+		q[j] = d[0] * eye.rotation[0][j] + d[1] * eye.rotation[1][j] + d[2] * eye.rotation[2][j] + tau;
+	}
+	const f32 width = eye.tanRight - eye.tanLeft;
+	const f32 height = eye.tanUp - eye.tanDown;
+	_eyeW = -q[2];
+	_x = 2.0f / width * q[0] + (eye.tanRight + eye.tanLeft) / width * q[2];
+	_y = 2.0f / height * q[1] + (eye.tanUp + eye.tanDown) / height * q[2];
 }
 
 // ----------------------------------------------------------- element rules

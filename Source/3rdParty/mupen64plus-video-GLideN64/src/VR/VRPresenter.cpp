@@ -19,6 +19,7 @@
 #include "Graphics/Context.h"
 #include "Graphics/Parameters.h"
 #include "VR/StereoFrames.h"
+#include "VR/VRAgent.h"
 #include "VR/VRBackground.h"
 #include "VR/VRElements.h"
 
@@ -549,6 +550,9 @@ void Presenter::present(FrameBuffer * _pBuffer, const ScreenPart * _parts, u32 _
 	else
 		_presentScreen(pRecord, _parts, _count, _areaX, _areaY, _areaWidth, _areaHeight);
 	_updateTrace();
+	// an agent's draw map ends when its picture is shown
+	if (pRecord != nullptr && pRecord->immersive)
+		Agent::get().presented(_pBuffer->m_startAddress, pRecord->frameId);
 }
 
 void Presenter::_presentScreen(const BufferRecord * _record, const ScreenPart * _parts, u32 _count,

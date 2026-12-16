@@ -23,6 +23,7 @@
 #include "RDP.h"
 #include "VI.h"
 #include "Log.h"
+#include "VR/VRAgent.h"
 #include "VR/VRElements.h"
 #include "VR/VRPresenter.h"
 #include "VR/VRStereo.h"
@@ -925,6 +926,7 @@ void GraphicsDrawer::drawTriangles()
 		else
 			gfxContext.drawTriangles(triParams);
 	}
+	vr::Agent::get().afterDraw();
 
 	triangles.num = 0;
 	triangles.maxElement = 0;
@@ -1034,6 +1036,7 @@ void GraphicsDrawer::drawDMATriangles(u32 _numVtx)
 		else
 			gfxContext.drawTriangles(triParams);
 	}
+	vr::Agent::get().afterDraw();
 	dropRenderState();
 }
 
@@ -1235,6 +1238,7 @@ void GraphicsDrawer::drawRect(int _ulx, int _uly, int _lrx, int _lry)
 	rectParams.vertices = m_rect;
 	rectParams.combiner = currentCombiner();
 	gfxContext.drawRects(rectParams);
+	vr::Agent::get().afterDraw();
 	g_debugger.addRects(rectParams);
 	gSP.changed |= CHANGED_GEOMETRYMODE | CHANGED_VIEWPORT;
 	dropRenderState();
@@ -1579,12 +1583,12 @@ void GraphicsDrawer::drawTexturedRect(const TexturedRectParams & _params)
 	m_rect[3].bc0 = 1.0f;
 	m_rect[3].bc1 = 1.0f;
 
-	// VR: backgrounds at infinity, overlays on the virtual screen. A moved
-	// rect is no longer axis aligned: drawn directly.
+	// VR: backgrounds at infinity, overlays on the virtual screen, sprites in
+	// the scene. A moved rect is no longer axis aligned: drawn directly.
 	const vr::Stereo::RectPlacement vrPlacement = _params.texrectCmd
 		? vr::Stereo::get().placeRect(m_rect, 4, nullptr, true) : vr::Stereo::RectPlacement::Unchanged;
 	const bool vrPlaced = vrPlacement == vr::Stereo::RectPlacement::Infinity ||
-		vrPlacement == vr::Stereo::RectPlacement::Panel;
+		vrPlacement == vr::Stereo::RectPlacement::Panel || vrPlacement == vr::Stereo::RectPlacement::Scene;
 	if (vrPlacement == vr::Stereo::RectPlacement::Hidden) {
 		gSP.changed |= CHANGED_GEOMETRYMODE | CHANGED_VIEWPORT;
 		return;
@@ -1601,12 +1605,25 @@ void GraphicsDrawer::drawTexturedRect(const TexturedRectParams & _params)
 
 	const vr::PanelClip panelClip(vrPlacement == vr::Stereo::RectPlacement::Panel);
 	_updateViewport(_params.pBuffer);
+	// VR: a sprite in the scene is depth tested at its depth from the eye
+	// (the shaders take prim depth as the fragment's)
+	const bool vrSprite = vrPlacement == vr::Stereo::RectPlacement::Scene;
+	const f32 primDepth = gDP.primDepth.z;
+	if (vrSprite) {
+		gDP.primDepth.z = vr::Stereo::get().sceneRectDepth();
+		CombinerInfo::get().updateParameters();
+	}
 	Context::DrawRectParameters rectParams;
 	rectParams.mode = drawmode::TRIANGLE_STRIP;
 	rectParams.verticesCount = 4;
 	rectParams.vertices = m_rect;
 	rectParams.combiner = currentCombiner();
 	gfxContext.drawRects(rectParams);
+	if (vrSprite) {
+		gDP.primDepth.z = primDepth;
+		CombinerInfo::get().updateParameters();
+	}
+	vr::Agent::get().afterDraw();
 	if (g_debugger.isCaptureMode()) {
 		g_debugger.addRects(rectParams);
 	}

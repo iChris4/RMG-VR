@@ -12,7 +12,9 @@
 
 #include <stdint.h>
 
-#define VRAGENT_VERSION 1
+/* 2: VRAgent_CaptureEx (the draw map), VRAgent_GetDrawMap, VRAgent_Notice
+ * 3: rules on the depth compare (vragent_rule.depth, VRAgent_SetRuleEx) */
+#define VRAGENT_VERSION 3
 
 /* vr::ElementKind */
 enum {
@@ -39,6 +41,14 @@ enum {
 	VRAGENT_MATCH_TEXTURE_COMBINER = 0,
 	VRAGENT_MATCH_TEXTURE,
 	VRAGENT_MATCH_COMBINER
+};
+
+/* vr::DepthFilter: a rule's condition on the draw's depth compare (the
+ * render mode's Z_CMP bit, other mode L bit 4) */
+enum {
+	VRAGENT_DEPTH_ANY = 0,
+	VRAGENT_DEPTH_ON,            /* only draws that compare depth */
+	VRAGENT_DEPTH_OFF            /* only draws that don't */
 };
 
 /* What a draw shows (vr::Signature) */
@@ -102,6 +112,7 @@ typedef struct {
 	int32_t match;               /* VRAGENT_MATCH_* */
 	int32_t placement;           /* VRAGENT_PLACE_*; AUTO: a file rule the session removes */
 	int32_t origin;              /* 0 the file, 1 an agent edit (new or changed), 2 a file rule the session removes */
+	int32_t depth;               /* VRAGENT_DEPTH_* (version 3; version 2's struct ends before it) */
 } vragent_rule;
 
 /* A preview selects the draws whose signature has these fields equal */
@@ -113,6 +124,34 @@ typedef struct {
 	uint32_t fields;
 	vragent_signature signature;
 } vragent_matcher;
+
+/* VRAgent_CaptureEx flags */
+#define VRAGENT_CAPTURE_DRAW_MAP 1u
+
+/* vragent_draw_map.state */
+enum {
+	VRAGENT_MAP_NONE = 0,        /* no draw map asked for */
+	VRAGENT_MAP_RECORDING,       /* waiting for the picture, or drawing it */
+	VRAGENT_MAP_DONE,            /* the picture was presented: the map is complete */
+	VRAGENT_MAP_NO_PICTURE       /* frames went by without an immersive picture (the screen layer, no VR) */
+};
+
+/* Which draw is on top in each cell of an eye's picture (VRAGENT_CAPTURE_DRAW_MAP).
+ * The cells cover the whole eye image of an immersive picture: the game's
+ * frame buffer, which the presenter stretches over the eye's view. */
+typedef struct {
+	uint32_t size;               /* sizeof(vragent_draw_map), set by the caller */
+	int32_t state;               /* VRAGENT_MAP_* */
+	uint32_t width, height;      /* cells */
+	uint32_t picture_width;      /* the picture's size in N64 pixels */
+	uint32_t picture_height;
+	uint32_t color_image;        /* its RDRAM address */
+	uint64_t frame_id;           /* the views it was drawn with (m64p_vr_submit.frame_id) */
+	uint32_t draws;              /* draws recorded into it */
+	uint32_t mapped;             /* of those, draws on top in at least one cell of this eye */
+	uint32_t samples;            /* readbacks of this eye's picture */
+	uint32_t milliseconds;       /* time they took */
+} vragent_draw_map;
 
 /* Negative results */
 #define VRAGENT_ERROR_INPUT -1
@@ -143,5 +182,26 @@ typedef int (*ptr_VRAgent_SetRule)(const vragent_signature *signature, int match
 typedef int (*ptr_VRAgent_SaveRules)(void);
 /* Drops the session's edits: the file's rules again. */
 typedef int (*ptr_VRAgent_DiscardRules)(void);
+
+/* Version 2 */
+/* VRAgent_Capture with VRAGENT_CAPTURE_* flags. With DRAW_MAP the capture is
+ * one picture: the draws into the first immersive picture drawn from the
+ * start of the next game frame, until that picture is presented, and for
+ * each eye which of them is on top in each cell (VRAgent_GetDrawMap). A draw
+ * that leaves a cell's colour as it was is not seen there. */
+typedef int (*ptr_VRAgent_CaptureEx)(uint32_t frames, uint32_t flags);
+/* The draw map of an eye (0 left, 1 right): `map`, and up to `count` cells,
+ * rows top to bottom, each a draw index + 1 (0: none). Returns the number of
+ * cells copied. */
+typedef int (*ptr_VRAgent_GetDrawMap)(int eye, vragent_draw_map *map, uint16_t *cells, uint32_t count);
+/* A line shown in the headset for `milliseconds`, with the picker's overlay. */
+typedef int (*ptr_VRAgent_Notice)(const char *text, uint32_t milliseconds);
+
+/* Version 3 */
+/* VRAgent_SetRule with a condition on the draws' depth compare (VRAGENT_DEPTH_*):
+ * the rule then matches only the draws that compare depth, or only those that
+ * don't (Rayman 2's dialogue letters share their combiner with its water,
+ * which compares depth). */
+typedef int (*ptr_VRAgent_SetRuleEx)(const vragent_signature *signature, int match, int placement, int depth);
 
 #endif /* VR_AGENT_API_H */

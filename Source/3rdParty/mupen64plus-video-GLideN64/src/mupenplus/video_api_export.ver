@@ -29,4 +29,8 @@ VRAgent_GetRules;
 VRAgent_SetRule;
 VRAgent_SaveRules;
 VRAgent_DiscardRules;
+VRAgent_CaptureEx;
+VRAgent_GetDrawMap;
+VRAgent_Notice;
+VRAgent_SetRuleEx;
 local: *; };
