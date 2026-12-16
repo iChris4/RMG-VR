@@ -25,8 +25,8 @@
 
 namespace Agent
 {
-// vragent_placement: auto, scene, screen, background, whole_view, hidden
-constexpr int ELEMENT_PLACEMENT_COUNT = 6;
+// vragent_placement: auto, scene, screen, background, whole_view, hidden, backdrop
+constexpr int ELEMENT_PLACEMENT_COUNT = 7;
 
 struct CapturedElement
 {
