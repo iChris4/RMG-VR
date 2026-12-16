@@ -480,14 +480,15 @@ void Stereo::_processVertices(SPVertex * _vertices, u32 _count, const SPVertex *
 		_screenVertices(_vertices, _count, m_orthographic, _billboardAnchor != nullptr);
 }
 
-Stereo::RectPlacement Stereo::placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured)
+Stereo::RectPlacement Stereo::placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured,
+	const f32 * _period)
 {
 	Presenter & presenter = Presenter::get();
 	if (!presenter.tracing() || m_eye != Eye::Left || _count < 4)
-		return _placeRect(_vertices, _count, _fillColor, _textured);
+		return _placeRect(_vertices, _count, _fillColor, _textured, _period);
 
 	const f32 ulx = _vertices[0].x, uly = _vertices[0].y, lrx = _vertices[3].x, lry = _vertices[3].y;
-	const RectPlacement placement = _placeRect(_vertices, _count, _fillColor, _textured);
+	const RectPlacement placement = _placeRect(_vertices, _count, _fillColor, _textured, _period);
 	presenter.trace("   %s rect %.0f,%.0f - %.0f,%.0f in %08x%s%s: %s", _textured ? "tex" : "fill",
 		ulx, uly, lrx, lry, gDP.colorImage.address, isImmersiveTarget() ? "" : " (not shown)",
 		_perspectiveSeen() ? ", after 3D" : "",
@@ -498,7 +499,8 @@ Stereo::RectPlacement Stereo::placeRect(RectVertex * _vertices, u32 _count, cons
 	return placement;
 }
 
-Stereo::RectPlacement Stereo::_placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured)
+Stereo::RectPlacement Stereo::_placeRect(RectVertex * _vertices, u32 _count, const f32 * _fillColor, bool _textured,
+	const f32 * _period)
 {
 	if (!isImmersiveTarget() || _count == 0)
 		return RectPlacement::Unchanged;
@@ -559,7 +561,7 @@ Stereo::RectPlacement Stereo::_placeRect(RectVertex * _vertices, u32 _count, con
 			((maxX - minX < pictureWidth * 0.25f && (minX <= 2.0f || maxX >= pictureWidth - 2.0f)) ||
 			(maxY - minY < pictureHeight * 0.25f && (minY <= 2.0f || maxY >= pictureHeight - 2.0f)));
 		if (!border)
-			_addBackground(bounds);
+			_addBackground(bounds, _textured ? _period : nullptr);
 		return RectPlacement::Unchanged;
 	}
 
@@ -1092,11 +1094,13 @@ bool Stereo::_pictureBackground() const
 	if (!isImmersiveTarget() || _perspectiveSeen() || m_backgroundWarped[static_cast<u32>(m_eye)])
 		return false;
 	const BackgroundMode mode = Elements::get().backgroundMode();
-	return mode == BackgroundMode::Fill || mode == BackgroundMode::Stretch || mode == BackgroundMode::Sphere;
+	return mode == BackgroundMode::Fill || mode == BackgroundMode::Stretch || mode == BackgroundMode::Sphere ||
+		mode == BackgroundMode::Tile;
 }
 
-// A background drawn into the picture, _bounds in its N64 pixels
-void Stereo::_addBackground(const f32 _bounds[4])
+// A background drawn into the picture, _bounds in its N64 pixels. Its
+// period holds when every part has the same one (strips of one sky).
+void Stereo::_addBackground(const f32 _bounds[4], const f32 * _period)
 {
 	const f32 width = static_cast<f32>(gDP.colorImage.width);
 	const f32 height = _pictureHeight();
@@ -1110,11 +1114,18 @@ void Stereo::_addBackground(const f32 _bounds[4])
 	if (m_backgroundPending && m_backgroundAddress == gDP.colorImage.address) {
 		b[0] = std::min(b[0], x0); b[1] = std::min(b[1], y0);
 		b[2] = std::max(b[2], x1); b[3] = std::max(b[3], y1);
+		for (int i = 0; i < 2; ++i) {
+			const f32 period = _period != nullptr ? _period[i] : 0.0f;
+			if (!(std::fabs(period - m_backgroundPeriod[i]) <= 1e-3f * m_backgroundPeriod[i]))
+				m_backgroundPeriod[i] = 0.0f;
+		}
 		return;
 	}
 	m_backgroundPending = true;
 	m_backgroundAddress = gDP.colorImage.address;
 	b[0] = x0; b[1] = y0; b[2] = x1; b[3] = y1;
+	m_backgroundPeriod[0] = _period != nullptr ? _period[0] : 0.0f;
+	m_backgroundPeriod[1] = _period != nullptr ? _period[1] : 0.0f;
 	m_backgroundPicture[0] = width;
 	m_backgroundPicture[1] = height;
 	// The game's viewport, which places its camera's view in the picture
@@ -1198,10 +1209,30 @@ void Stereo::_warpBackground()
 	const BackgroundMode mode = elements.backgroundMode();
 	params.mode = mode == BackgroundMode::Fill ? 1 : (mode == BackgroundMode::Stretch ? 2 : 3);
 	params.lod = 0.0f;
+	for (int i = 0; i < 4; ++i)
+		params.tile[i] = 0.0f;
+	if (mode == BackgroundMode::Tile) {
+		// One period of the picture and room to filter around it within the
+		// window; no period across: the Sphere mode
+		const f32 across = m_backgroundPeriod[0], down = m_backgroundPeriod[1];
+		if (across > 0.0f && across <= params.window[2] - params.window[0] - 2.0f) {
+			// Picture pixels a radian, as the camera's axis has them; a whole
+			// number of periods all around, so that it meets itself behind
+			constexpr f32 TwoPi = 6.28318531f;
+			const f32 turn = TwoPi * std::fabs(params.project[0]);
+			const f32 periods = std::max(1.0f, std::round(turn / across));
+			params.tile[0] = across;
+			params.tile[1] = down > 0.0f && down <= params.window[3] - params.window[1] - 2.0f ? down : 0.0f;
+			params.tile[2] = std::copysign(periods * across / TwoPi, params.project[0]);
+			params.tile[3] = params.project[2];
+			params.mode = 4;
+		}
+	}
 	const bool warped = Background::get().warp(pBuffer, params);
 	if (Presenter::get().tracing() && m_eye == Eye::Left)
-		Presenter::get().trace("   background %.0f,%.0f - %.0f,%.0f in %08x: %s", b[0], b[1], b[2], b[3],
-			m_backgroundAddress, warped ? "warped" : "left as drawn");
+		Presenter::get().trace("   background %.0f,%.0f - %.0f,%.0f in %08x: %s, mode %d, period %.1f x %.1f", b[0], b[1],
+			b[2], b[3], m_backgroundAddress, warped ? "warped" : "left as drawn", params.mode,
+			m_backgroundPeriod[0], m_backgroundPeriod[1]);
 }
 
 } // namespace vr

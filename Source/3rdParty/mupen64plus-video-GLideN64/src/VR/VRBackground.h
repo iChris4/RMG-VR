@@ -1,6 +1,7 @@
 #pragma once
 
-// Backgrounds that fill the view (VRElements' Fill, Stretch and Sphere modes).
+// Backgrounds that fill the view (VRElements' Fill, Stretch, Sphere and Tile
+// modes).
 //
 // A background is drawn by the game for its own camera, which sees only part
 // of the headset's view. In these modes the background is first drawn into
@@ -9,6 +10,14 @@
 // drawn back seen from the eye at infinity, with the rest of the view filled:
 // its mean colour, its edges drawn out, or a dome that continues its rows (the
 // SpaghettiKart skybox idea, with the colours taken from the picture).
+//
+// Tile: a background drawn with a repeating texture (a texture rectangle whose
+// tiles wrap, as Rayman 2's clouds) repeats in the picture every period. Each
+// direction of the view is mapped by its angles from the game camera's axis
+// (yaw across, elevation up, a whole number of periods around) to the picture
+// and wrapped into one period inside the window: the texture all around, at
+// the size the game drew it, fading to its mean colour toward straight up and
+// down where it narrows to a point. Without a period across: Sphere.
 
 #include <memory>
 

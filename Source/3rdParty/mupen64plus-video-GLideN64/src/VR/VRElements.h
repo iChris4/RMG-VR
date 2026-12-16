@@ -79,6 +79,7 @@ enum class BackgroundMode : u8
 	Scale,      // the picture larger (background size)
 	Stretch,    // the picture's edges drawn out
 	Sphere,     // a dome continuing the picture's rows
+	Tile,       // a picture that repeats (a tiled sky) continued all around; else Sphere
 	Count
 };
 

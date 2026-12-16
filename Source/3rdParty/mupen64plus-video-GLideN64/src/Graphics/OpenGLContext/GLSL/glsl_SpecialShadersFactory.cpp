@@ -575,7 +575,9 @@ namespace glsl {
 	// each pixel's direction in the game camera's frame (uEye), its tangents,
 	// and back to the game's picture (uProject). Outside the background's
 	// window: black, its mean colour, its edges drawn out, or a dome that
-	// continues its rows (see graphics::VRBackgroundParameters).
+	// continues its rows (see graphics::VRBackgroundParameters). Tile (mode 4):
+	// a picture that repeats (a tiled texture) all around, every direction by
+	// its angles from the camera's axis, wrapped into one period of the picture.
 	class VRBackgroundFragment : public ShaderPart
 	{
 	public:
@@ -591,6 +593,7 @@ namespace glsl {
 				"uniform highp vec4 uWindow;												\n"
 				"uniform lowp int uMode;													\n"
 				"uniform highp float uLod;													\n"
+				"uniform highp vec4 uTile;													\n"
 				"OUT lowp vec4 fragColor;													\n"
 				"highp vec2 vrUV(highp vec2 t)												\n"
 				"{																			\n"
@@ -607,10 +610,71 @@ namespace glsl {
 				"  }																		\n"
 				"  return sum * 0.125;														\n"
 				"}																			\n"
+				"lowp vec3 vrMean()															\n"
+				"{																			\n"
+				"  lowp vec3 sum = vec3(0.0);												\n"
+				"  for (int i = 0; i < 4; ++i) {											\n"
+				"    for (int j = 0; j < 4; ++j) {											\n"
+				"      highp vec2 p = mix(uWindow.xy, uWindow.zw, (vec2(float(i), float(j)) + 0.5) / 4.0);	\n"
+				"      sum += textureLod(uTex0, p / uTexSize, uLod).rgb;					\n"
+				"    }																		\n"
+				"  }																		\n"
+				"  return sum / 16.0;														\n"
+				"}																			\n"
+				"lowp vec3 vrTile(highp vec3 d)												\n"
+				"{																			\n"
+				"  highp float yaw = atan(d.x, -d.z);										\n"
+				"  highp float pitch = atan(d.y, length(d.xz));								\n"
+				"  highp vec2 p = vec2(yaw * uTile.z + uProject.y, pitch * uTile.w + uProject.w);	\n"
+				// The steps between pixels, without the turn yaw jumps behind
+				"  highp vec2 dyaw = vec2(dFdx(yaw), dFdy(yaw));							\n"
+				"  dyaw -= 6.2831853 * floor(dyaw / 6.2831853 + 0.5);						\n"
+				"  highp vec2 dpitch = vec2(dFdx(pitch), dFdy(pitch));						\n"
+				"  highp vec2 pdx = vec2(dyaw.x * uTile.z, dpitch.x * uTile.w);			\n"
+				"  highp vec2 pdy = vec2(dyaw.y * uTile.z, dpitch.y * uTile.w);			\n"
+				// One period in the middle of the window; with none down, the window's rows
+				"  highp vec2 mid = 0.5 * (uWindow.xy + uWindow.zw);						\n"
+				"  highp vec2 size = uWindow.zw - uWindow.xy;								\n"
+				"  highp vec2 q;															\n"
+				"  highp float base = mid.x - 0.5 * uTile.x;								\n"
+				"  q.x = base + mod(p.x - base, uTile.x);									\n"
+				"  highp vec2 room = 0.5 * (size - vec2(uTile.x, 0.0));					\n"
+				"  highp float away = 0.0;													\n"
+				"  if (uTile.y > 0.0) {														\n"
+				"    base = mid.y - 0.5 * uTile.y;											\n"
+				"    q.y = base + mod(p.y - base, uTile.y);									\n"
+				"    room.y = 0.5 * (size.y - uTile.y);										\n"
+				"  } else {																	\n"
+				"    q.y = clamp(p.y, uWindow.y + 0.5, uWindow.w - 0.5);					\n"
+				"    away = abs(p.y - q.y) / max(abs(uTile.w), 1e-6);						\n"
+				"  }																		\n"
+				// Blurred no wider than the room around that period
+				"  highp float limit = max(0.5, min(room.x, room.y));						\n"
+				"  highp float len = max(length(pdx), length(pdy));						\n"
+				"  if (len > limit) {														\n"
+				"    pdx *= limit / len;													\n"
+				"    pdy *= limit / len;													\n"
+				"  }																		\n"
+				"  lowp vec3 color = textureGrad(uTex0, q / uTexSize, pdx / uTexSize, pdy / uTexSize).rgb;	\n"
+				// Near straight up and down the texture narrows to a point: its mean
+				// colour there; with no period down, the rows' mean away from the window
+				"  if (uTile.y > 0.0) {														\n"
+				"    highp float pole = smoothstep(0.87, 1.4, abs(pitch));					\n"
+				"    if (pole > 0.0)														\n"
+				"      color = mix(color, vrMean(), pole);									\n"
+				"  } else {																	\n"
+				"    color = mix(color, vrRowMean(q.y), smoothstep(0.0, 0.25, away));		\n"
+				"  }																		\n"
+				"  return color;															\n"
+				"}																			\n"
 				"void main()																\n"
 				"{																			\n"
 				"  highp vec3 q = vec3(vTexCoord0 * uTexSize, 1.0);\n"
 				"  highp vec3 d = vec3(dot(uEye[0], q), dot(uEye[1], q), dot(uEye[2], q));\n"
+				"  if (uMode == 4) {														\n"
+				"    fragColor = vec4(vrTile(d), 1.0);										\n"
+				"    return;																\n"
+				"  }																		\n"
 				"  highp float front = -d.z;												\n"
 				"  highp vec2 t = d.xy / max(front, 1e-6);									\n"
 				"  highp vec2 uv = vrUV(t);													\n"
@@ -625,14 +689,7 @@ namespace glsl {
 				"    return;																\n"
 				"  }																		\n"
 				"  if (uMode == 1) {														\n"
-				"    lowp vec3 sum = vec3(0.0);												\n"
-				"    for (int i = 0; i < 4; ++i) {											\n"
-				"      for (int j = 0; j < 4; ++j) {										\n"
-				"        highp vec2 p = mix(uWindow.xy, uWindow.zw, (vec2(float(i), float(j)) + 0.5) / 4.0);	\n"
-				"        sum += textureLod(uTex0, p / uTexSize, uLod).rgb;					\n"
-				"      }																	\n"
-				"    }																		\n"
-				"    fragColor = vec4(sum / 16.0, 1.0);										\n"
+				"    fragColor = vec4(vrMean(), 1.0);										\n"
 				"    return;																\n"
 				"  }																		\n"
 				// The nearest direction of the window: yaw within its sides,
@@ -1048,6 +1105,7 @@ namespace glsl {
 			m_windowLoc = glGetUniformLocation(GLuint(m_program), "uWindow");
 			m_modeLoc = glGetUniformLocation(GLuint(m_program), "uMode");
 			m_lodLoc = glGetUniformLocation(GLuint(m_program), "uLod");
+			m_tileLoc = glGetUniformLocation(GLuint(m_program), "uTile");
 			m_useProgram->useProgram(graphics::ObjectHandle::null);
 		}
 
@@ -1061,11 +1119,12 @@ namespace glsl {
 			glUniform4fv(m_windowLoc, 1, _params.window);
 			glUniform1i(m_modeLoc, _params.mode);
 			glUniform1f(m_lodLoc, _params.lod);
+			glUniform4fv(m_tileLoc, 1, _params.tile);
 		}
 
 	private:
 		int m_texSizeLoc = -1, m_eyeLoc = -1, m_projectLoc = -1, m_tangentsLoc = -1;
-		int m_windowLoc = -1, m_modeLoc = -1, m_lodLoc = -1;
+		int m_windowLoc = -1, m_modeLoc = -1, m_lodLoc = -1, m_tileLoc = -1;
 	};
 
 	/*---------------SpecialShadersFactory-------------*/

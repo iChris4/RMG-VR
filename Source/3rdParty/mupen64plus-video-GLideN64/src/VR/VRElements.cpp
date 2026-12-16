@@ -134,6 +134,7 @@ const char * _backgroundName(BackgroundMode _mode)
 	case BackgroundMode::Scale: return "Scale";
 	case BackgroundMode::Stretch: return "Stretch";
 	case BackgroundMode::Sphere: return "Sphere";
+	case BackgroundMode::Tile: return "Tile";
 	default: return "Black";
 	}
 }
