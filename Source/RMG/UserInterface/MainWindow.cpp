@@ -969,6 +969,7 @@ void MainWindow::updateActions(bool inEmulation, bool isPaused)
     keyBinding = QString::fromStdString(CoreSettingsGetStringValue(SettingsID::KeyBinding_GraphicsSettings));
     this->action_Settings_Graphics->setEnabled(CorePluginsHasConfig(CorePluginType::Gfx));
     this->action_Settings_Graphics->setShortcut(QKeySequence(keyBinding));
+    this->action_Settings_VR->setVisible(CoreHasVR());
     keyBinding = QString::fromStdString(CoreSettingsGetStringValue(SettingsID::KeyBinding_AudioSettings));
     this->action_Settings_Audio->setEnabled(CorePluginsHasConfig(CorePluginType::Audio));
     this->action_Settings_Audio->setShortcut(QKeySequence(keyBinding));
@@ -1193,7 +1194,8 @@ void MainWindow::configureActions(void)
         this->actionSlot_9, this->action_System_Cheats,
         this->action_System_GSButton, this->action_System_Exit,
         // Settings actions
-        this->action_Settings_Graphics, this->action_Settings_Audio,
+        this->action_Settings_Graphics, this->action_Settings_VR,
+        this->action_Settings_Audio,
         this->action_Settings_Rsp, this->action_Settings_Input,
         this->action_Settings_Settings,
         // View actions
@@ -1319,6 +1321,7 @@ void MainWindow::connectActionSignals(void)
     connect(this->action_System_GSButton, &QAction::triggered, this, &MainWindow::on_Action_System_GSButton);
 
     connect(this->action_Settings_Graphics, &QAction::triggered, this, &MainWindow::on_Action_Settings_Graphics);
+    connect(this->action_Settings_VR, &QAction::triggered, this, &MainWindow::on_Action_Settings_VR);
     connect(this->action_Settings_Audio, &QAction::triggered, this, &MainWindow::on_Action_Settings_Audio);
     connect(this->action_Settings_Rsp, &QAction::triggered, this, &MainWindow::on_Action_Settings_Rsp);
     connect(this->action_Settings_Input, &QAction::triggered, this,
@@ -2112,7 +2115,17 @@ void MainWindow::on_Action_Settings_Input(void)
     CorePluginsOpenConfig(CorePluginType::Input, this);
 }
 
+void MainWindow::on_Action_Settings_VR(void)
+{
+    this->showSettingsDialog(true);
+}
+
 void MainWindow::on_Action_Settings_Settings(void)
+{
+    this->showSettingsDialog(false);
+}
+
+void MainWindow::showSettingsDialog(bool vrTab)
 {
     bool isRunning = CoreIsEmulationRunning();
     bool isPaused = CoreIsEmulationPaused();
@@ -2123,6 +2136,10 @@ void MainWindow::on_Action_Settings_Settings(void)
     }
 
     Dialog::SettingsDialog dialog(this);
+    if (vrTab)
+    {
+        dialog.ShowVRTab();
+    }
     dialog.exec();
 
     // the agent server follows its settings

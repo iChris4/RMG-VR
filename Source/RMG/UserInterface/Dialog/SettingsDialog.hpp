@@ -175,6 +175,7 @@ class SettingsDialog : public QDialog, private Ui::SettingsDialog
     ~SettingsDialog(void);
 
     void ShowGameTab(void);
+    void ShowVRTab(void);
 };
 } // namespace Dialog
 } // namespace UserInterface

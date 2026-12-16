@@ -182,6 +182,11 @@ void SettingsDialog::ShowGameTab(void)
     this->tabWidget->setCurrentIndex(3);
 }
 
+void SettingsDialog::ShowVRTab(void)
+{
+    this->tabWidget->setCurrentWidget(this->vrTab);
+}
+
 int SettingsDialog::currentIndex(void)
 {
     int currentIndex = this->tabWidget->currentIndex();
