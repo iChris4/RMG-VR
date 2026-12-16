@@ -38,8 +38,8 @@ constexpr int KIND_COUNT = 6;
 constexpr int PLACEMENT_COUNT = ELEMENT_PLACEMENT_COUNT;
 constexpr int MATCH_COUNT = 3;
 constexpr std::array<const char*, KIND_COUNT> KIND_NAMES = {"none", "scene", "inset", "flat", "texrect", "fillrect"};
-constexpr std::array<const char*, PLACEMENT_COUNT> PLACEMENT_NAMES = {"auto",       "scene",      "screen",
-                                                                      "background", "whole_view", "hidden"};
+constexpr std::array<const char*, PLACEMENT_COUNT> PLACEMENT_NAMES = {
+    "auto", "scene", "screen", "background", "whole_view", "hidden", "backdrop"};
 constexpr std::array<const char*, MATCH_COUNT> MATCH_NAMES = {"texture_combiner", "texture", "combiner"};
 constexpr int DEPTH_COUNT = 3;
 constexpr std::array<const char*, DEPTH_COUNT> DEPTH_NAMES = {"any", "on", "off"};
@@ -832,7 +832,8 @@ std::string DrawDetails(const Capture& capture, u32 i)
                         draw.other_mode_l, DrawComparesDepth(draw) ? "on" : "off", draw.fill_color);
     const std::string texture = FormatTextureInfo(draw);
     text += "Texture: " + (texture.empty() ? std::string("none") : texture) + ".\n";
-    text += std::format("Rules for it (set_element_rule, with placement screen, background, whole_view or hidden):\n"
+    text += std::format("Rules for it (set_element_rule, with placement screen, background, backdrop, whole_view or "
+                        "hidden):\n"
                         "  element=e{0} placement=...                 this element only (its texture and combiner)\n",
                         element + 1);
     if (draw.signature.texture != 0)
@@ -1212,8 +1213,8 @@ ToolResult SetElementRule(const ToolArgs& args)
     const int placement = ParseName(placement_name, PLACEMENT_NAMES, 0, "placement");
     if (placement == VRAGENT_PLACE_SCENE)
     {
-        throw ToolError("placement scene is automatic only (3D in the world): screen, background, whole_view, "
-                        "hidden, or auto to remove the rule.");
+        throw ToolError("placement scene is automatic only (3D in the world): screen, background, backdrop, "
+                        "whole_view, hidden, or auto to remove the rule.");
     }
     const int depth = ParseName(args.GetString("depth_compare", "any"), DEPTH_NAMES, 0, "depth_compare");
     return ApplyRule(target, match, placement, depth, args.GetBool("advance", true));
@@ -1323,8 +1324,8 @@ Schema& FilterSchema(Schema& schema)
 {
     return schema.String("kind", "scene, inset, flat, texrect, fillrect or any.",
                          {"any", "scene", "inset", "flat", "texrect", "fillrect"})
-        .String("placement", "The final placement: scene, screen, background, whole_view, hidden or any.",
-                {"any", "scene", "screen", "background", "whole_view", "hidden"})
+        .String("placement", "The final placement: scene, screen, background, backdrop, whole_view, hidden or any.",
+                {"any", "scene", "screen", "background", "backdrop", "whole_view", "hidden"})
         .Boolean("after_3d", "Only draws after the frame's 3D (true: HUDs) or before it (false: backgrounds).")
         .Hex("texture", "A texture key.")
         .Hex("combiner", "A combiner key.")
@@ -1592,9 +1593,11 @@ void RegisterElementTools(ToolRegistry& registry)
     {
         Schema schema;
         schema.String("placement",
-                      "screen (on the virtual screen), background (at infinity), whole_view (over the eye's whole "
-                      "view, as the game drew it), hidden, or auto (remove the rule).",
-                      {"screen", "background", "whole_view", "hidden", "auto"})
+                      "screen (on the virtual screen), background (at infinity; the game's BackgroundMode fills "
+                      "the view around the background), backdrop (at infinity without that fill: a title screen's "
+                      "picture behind its 3D), whole_view (over the eye's whole view, as the game drew it), hidden, "
+                      "or auto (remove the rule).",
+                      {"screen", "background", "backdrop", "whole_view", "hidden", "auto"})
             .String("match",
                     "What the rule compares besides kind and before/after 3D: texture_combiner (default: this "
                     "element only), texture (every draw with the texture) or combiner (every draw with the "
