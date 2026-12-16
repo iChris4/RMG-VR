@@ -1100,6 +1100,7 @@ void SettingsDialog::commonHotkeySettings(SettingsDialogAction action)
         { this->pauseKeyButton, SettingsID::KeyBinding_Resume },
         { this->generateBitmapKeyButton, SettingsID::KeyBinding_Screenshot },
         { this->vrRecenterKeyButton, SettingsID::KeyBinding_VRRecenter },
+        { this->issueReportKeyButton, SettingsID::KeyBinding_IssueReport },
         { this->limitFPSKeyButton, SettingsID::KeyBinding_LimitFPS },
         { this->saveStateKeyButton, SettingsID::KeyBinding_SaveState },
         { this->saveAsKeyButton, SettingsID::KeyBinding_SaveAs },

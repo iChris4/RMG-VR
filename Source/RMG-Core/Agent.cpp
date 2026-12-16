@@ -725,7 +725,15 @@ CORE_EXPORT bool CoreAgentReadEye(int eye, CoreAgentEyePicture& picture)
 CORE_EXPORT bool CoreHasAgentGfx(void)
 {
     ptr_VRAgent_GetVersion getVersion = get_gfx_function<ptr_VRAgent_GetVersion>("VRAgent_GetVersion");
-    return getVersion != nullptr && getVersion() == VRAGENT_VERSION;
+    return getVersion != nullptr && getVersion() >= 1;
+}
+
+CORE_EXPORT bool CoreHasAgentGfxDrawMap(void)
+{
+    ptr_VRAgent_GetVersion getVersion = get_gfx_function<ptr_VRAgent_GetVersion>("VRAgent_GetVersion");
+    return getVersion != nullptr && getVersion() >= 2 &&
+           get_gfx_function<ptr_VRAgent_CaptureEx>("VRAgent_CaptureEx") != nullptr &&
+           get_gfx_function<ptr_VRAgent_GetDrawMap>("VRAgent_GetDrawMap") != nullptr;
 }
 
 CORE_EXPORT bool CoreAgentGfxGetInfo(vragent_info& info)
@@ -746,6 +754,49 @@ CORE_EXPORT int CoreAgentGfxCapture(uint32_t frames)
     }
     const int ret = capture(frames);
     return gfx_result("CoreAgentGfxCapture", ret) ? ret : -1;
+}
+
+CORE_EXPORT int CoreAgentGfxCaptureEx(uint32_t frames, uint32_t flags)
+{
+    ptr_VRAgent_CaptureEx capture = get_gfx_function<ptr_VRAgent_CaptureEx>("VRAgent_CaptureEx");
+    if (capture == nullptr)
+    {
+        CoreSetError("CoreAgentGfxCaptureEx Failed: the video plugin has no draw map (GLideN64-VR's VRAgent version 2)");
+        return -1;
+    }
+    const int ret = capture(frames, flags);
+    return gfx_result("CoreAgentGfxCaptureEx", ret) ? ret : -1;
+}
+
+CORE_EXPORT bool CoreAgentGfxGetDrawMap(int eye, vragent_draw_map& map, std::vector<uint16_t>* cells)
+{
+    GET_GFX_FUNCTION(VRAgent_GetDrawMap, getDrawMap);
+    map = {};
+    map.size = sizeof(map);
+    if (!gfx_result("CoreAgentGfxGetDrawMap", getDrawMap(eye, &map, nullptr, 0)))
+    {
+        return false;
+    }
+    if (cells == nullptr)
+    {
+        return true;
+    }
+    // the same thread: the map does not change between the calls
+    cells->assign(static_cast<size_t>(map.width) * map.height, 0);
+    const int copied = cells->empty() ? 0 : getDrawMap(eye, &map, cells->data(), static_cast<uint32_t>(cells->size()));
+    if (!gfx_result("CoreAgentGfxGetDrawMap", copied))
+    {
+        cells->clear();
+        return false;
+    }
+    cells->resize(static_cast<size_t>(copied));
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentGfxNotice(const std::string& text, uint32_t milliseconds)
+{
+    GET_GFX_FUNCTION(VRAgent_Notice, notice);
+    return gfx_result("CoreAgentGfxNotice", notice(text.c_str(), milliseconds));
 }
 
 CORE_EXPORT bool CoreAgentGfxGetDraws(uint32_t first, uint32_t count, std::vector<vragent_draw>& draws)
@@ -780,13 +831,43 @@ CORE_EXPORT bool CoreAgentGfxGetRules(std::vector<vragent_rule>& rules)
     }
     // the same thread: nothing changes the rules between the calls
     rules.resize(static_cast<size_t>(total));
-    const int copied = total > 0 ? getRules(rules.data(), static_cast<uint32_t>(total)) : 0;
+    int copied = 0;
+    if (get_gfx_function<ptr_VRAgent_SetRuleEx>("VRAgent_SetRuleEx") != nullptr)
+    {
+        copied = total > 0 ? getRules(rules.data(), static_cast<uint32_t>(total)) : 0;
+    }
+    else
+    {
+        // version 2: its vragent_rule ends before depth
+        struct RuleV2
+        {
+            vragent_signature signature;
+            int32_t match, placement, origin;
+        };
+        std::vector<RuleV2> old(static_cast<size_t>(total));
+        copied = total > 0 ? getRules(reinterpret_cast<vragent_rule*>(old.data()), static_cast<uint32_t>(total)) : 0;
+        for (int i = 0; i < std::clamp(copied, 0, total); i++)
+        {
+            rules[i] = {old[i].signature, old[i].match, old[i].placement, old[i].origin, VRAGENT_DEPTH_ANY};
+        }
+    }
     rules.resize(static_cast<size_t>(std::clamp(copied, 0, total)));
     return true;
 }
 
-CORE_EXPORT bool CoreAgentGfxSetRule(const vragent_signature& signature, int match, int placement)
+CORE_EXPORT bool CoreAgentGfxSetRule(const vragent_signature& signature, int match, int placement, int depth)
 {
+    ptr_VRAgent_SetRuleEx setRuleEx = get_gfx_function<ptr_VRAgent_SetRuleEx>("VRAgent_SetRuleEx");
+    if (setRuleEx != nullptr)
+    {
+        return gfx_result("CoreAgentGfxSetRule", setRuleEx(&signature, match, placement, depth));
+    }
+    if (depth != VRAGENT_DEPTH_ANY)
+    {
+        CoreSetError("CoreAgentGfxSetRule Failed: the video plugin has no rules on the depth compare "
+                     "(GLideN64-VR's VRAgent version 3)");
+        return false;
+    }
     GET_GFX_FUNCTION(VRAgent_SetRule, setRule);
     return gfx_result("CoreAgentGfxSetRule", setRule(&signature, match, placement));
 }

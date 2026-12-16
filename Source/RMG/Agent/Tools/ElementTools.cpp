@@ -15,6 +15,7 @@
 #include "../CallGate.hpp"
 #include "../Server.hpp"
 #include "../ToolHelpers.hpp"
+#include "Elements.hpp"
 
 #include <RMG-Core/Agent.hpp>
 #include <RMG-Core/Error.hpp>
@@ -34,12 +35,15 @@ namespace Agent
 namespace
 {
 constexpr int KIND_COUNT = 6;
-constexpr int PLACEMENT_COUNT = 6;
+constexpr int PLACEMENT_COUNT = ELEMENT_PLACEMENT_COUNT;
 constexpr int MATCH_COUNT = 3;
 constexpr std::array<const char*, KIND_COUNT> KIND_NAMES = {"none", "scene", "inset", "flat", "texrect", "fillrect"};
 constexpr std::array<const char*, PLACEMENT_COUNT> PLACEMENT_NAMES = {"auto",       "scene",      "screen",
                                                                       "background", "whole_view", "hidden"};
 constexpr std::array<const char*, MATCH_COUNT> MATCH_NAMES = {"texture_combiner", "texture", "combiner"};
+constexpr int DEPTH_COUNT = 3;
+constexpr std::array<const char*, DEPTH_COUNT> DEPTH_NAMES = {"any", "on", "off"};
+constexpr u32 OTHER_MODE_L_Z_CMP = 0x10; // the render mode's depth compare
 
 constexpr u64 FILL_COLOR_MARK = 0x8000000000000000ull;
 constexpr u64 COPY_MODE_MARK = 0x4000000000000000ull;
@@ -62,6 +66,19 @@ const char* PlacementName(int placement)
 const char* MatchName(int match)
 {
     return match >= 0 && match < MATCH_COUNT ? MATCH_NAMES[match] : "?";
+}
+
+// ", depth compare on" for a rule with a depth filter
+std::string DepthFilterText(int depth)
+{
+    return depth == VRAGENT_DEPTH_ON || depth == VRAGENT_DEPTH_OFF
+               ? std::format(", depth compare {}", DEPTH_NAMES[depth])
+               : std::string();
+}
+
+bool DrawComparesDepth(const vragent_draw& draw)
+{
+    return (draw.other_mode_l & OTHER_MODE_L_Z_CMP) != 0;
 }
 
 template <size_t N>
@@ -177,34 +194,9 @@ std::string FormatTextureInfo(const vragent_draw& draw)
 
 // ------------------------------------------------------------------------------------- capture
 
-struct Element
-{
-    vragent_signature signature{};
-    u32 first_draw = 0; // in Capture::draws
-    u32 draws = 0;
-    u32 frames = 0;
-    s64 last_frame = -1;
-    float bounds[4] = {1e9f, 1e9f, -1e9f, -1e9f};
-    std::array<u32, PLACEMENT_COUNT> automatic{};
-    std::array<u32, PLACEMENT_COUNT> placed{};
-    u32 previewed = 0;
-};
-
-// The last capture, as fetched: the elements (signatures) numbered e1, e2... in order of first draw
-struct Capture
-{
-    bool valid = false;
-    u32 id = 0;
-    std::string rom;
-    u32 asked = 0;
-    u32 recorded = 0;
-    u32 immersive = 0;
-    u32 dropped = 0;
-    bool complete = false;
-    std::vector<vragent_draw> draws;
-    std::vector<u32> element_of; // per draw
-    std::vector<Element> elements;
-};
+using Element = CapturedElement;
+// The last capture, as fetched
+using Capture = ElementCapture;
 
 Capture g_capture;
 
@@ -819,10 +811,8 @@ ToolResult ListDraws(const ToolArgs& args)
     return ToolResult::Text(text);
 }
 
-ToolResult GetDraw(const ToolArgs& args)
+std::string DrawDetails(const Capture& capture, u32 i)
 {
-    const Capture& capture = RequireCapture();
-    const u32 i = FindDraw(capture, args.GetInt("frame", 0), args.RequireInt("index"));
     const vragent_draw& draw = capture.draws[i];
     const u32 element = capture.element_of[i];
     static const char* const cycles[] = {"1-cycle", "2-cycle", "copy", "fill"};
@@ -836,9 +826,10 @@ ToolResult GetDraw(const ToolArgs& args)
                         draw.viewport[1], draw.viewport[2], draw.viewport[3], draw.vertices);
     text += std::format("Placement: automatic {}, {}, {}result {}.\n", PlacementName(draw.automatic), RuleText(draw),
                         draw.previewed != 0 ? "hidden by the preview, " : "", PlacementName(draw.placement));
-    text += std::format("RDP: {} mode, combiner mux {:016X}, other mode H {:08X} L {:08X}, fill colour {:08X}.\n",
+    text += std::format("RDP: {} mode, combiner mux {:016X}, other mode H {:08X} L {:08X} (depth compare {}), fill "
+                        "colour {:08X}.\n",
                         draw.cycle_type < 4 ? cycles[draw.cycle_type] : "?", draw.mux, draw.other_mode_h,
-                        draw.other_mode_l, draw.fill_color);
+                        draw.other_mode_l, DrawComparesDepth(draw) ? "on" : "off", draw.fill_color);
     const std::string texture = FormatTextureInfo(draw);
     text += "Texture: " + (texture.empty() ? std::string("none") : texture) + ".\n";
     text += std::format("Rules for it (set_element_rule, with placement screen, background, whole_view or hidden):\n"
@@ -850,10 +841,20 @@ ToolResult GetDraw(const ToolArgs& args)
                             element + 1, KindName(draw.signature.kind),
                             draw.signature.after_3d != 0 ? "after-3D" : "before-3D");
     }
-    text += std::format("  element=e{} match=combiner placement=...  every {} {} draw with this combiner",
+    text += std::format("  element=e{} match=combiner placement=...  every {} {} draw with this combiner\n",
                         element + 1, KindName(draw.signature.kind),
                         draw.signature.after_3d != 0 ? "after-3D" : "before-3D");
-    return ToolResult::Text(text);
+    const char* depth = DrawComparesDepth(draw) ? "on" : "off";
+    text += std::format("  add depth_compare={} to any of them: only the draws whose depth compare is {}, as this "
+                        "one's",
+                        depth, depth);
+    return text;
+}
+
+ToolResult GetDraw(const ToolArgs& args)
+{
+    const Capture& capture = RequireCapture();
+    return ToolResult::Text(DrawDetails(capture, FindDraw(capture, args.GetInt("frame", 0), args.RequireInt("index"))));
 }
 
 // ------------------------------------------------------------------------------------- preview
@@ -1016,25 +1017,36 @@ std::string RulesHeader(const vragent_info& info)
     return text;
 }
 
-// What the captured elements a rule matches are
-std::string MatchedElements(const vragent_signature& signature, int match)
+// What the captured elements a rule matches are (with a depth filter, the
+// elements with a draw it matches)
+std::string MatchedElements(const vragent_signature& signature, int match, int depth)
 {
     if (!g_capture.valid)
     {
         return "";
     }
+    std::vector<u32> element_draws(g_capture.elements.size(), 0);
+    for (u32 i = 0; i < g_capture.draws.size(); i++)
+    {
+        const vragent_draw& draw = g_capture.draws[i];
+        if (RuleMatches(signature, match, draw.signature) &&
+            (depth == VRAGENT_DEPTH_ANY || (depth == VRAGENT_DEPTH_ON) == DrawComparesDepth(draw)))
+        {
+            element_draws[g_capture.element_of[i]]++;
+        }
+    }
     std::string list;
     u32 count = 0, draws = 0;
     for (u32 i = 0; i < g_capture.elements.size(); i++)
     {
-        if (RuleMatches(signature, match, g_capture.elements[i].signature))
+        if (element_draws[i] > 0)
         {
             if (count < 12)
             {
                 list += std::format("{}e{}", list.empty() ? "" : " ", i + 1);
             }
             count++;
-            draws += g_capture.elements[i].draws;
+            draws += element_draws[i];
         }
     }
     if (count == 0)
@@ -1055,12 +1067,13 @@ ToolResult ListElementRules(const ToolArgs&)
     {
         const vragent_rule& rule = state.rules[i];
         const bool removed = rule.origin == 2;
-        text += std::format("\nr{} {} match {} -> {} [{}]{}", i + 1, FormatSignature(rule.signature),
-                            MatchName(rule.match), removed ? "auto" : PlacementName(rule.placement),
+        text += std::format("\nr{} {} match {}{} -> {} [{}]{}", i + 1, FormatSignature(rule.signature),
+                            MatchName(rule.match), DepthFilterText(rule.depth),
+                            removed ? "auto" : PlacementName(rule.placement),
                             rule.origin >= 0 && rule.origin <= 2 ? origins[rule.origin] : "?",
                             removed || !g_capture.valid || g_capture.rom != state.info.rom_name
                                 ? ""
-                                : MatchedElements(rule.signature, rule.match));
+                                : MatchedElements(rule.signature, rule.match, rule.depth));
     }
     if (state.rules.empty())
     {
@@ -1147,7 +1160,7 @@ Target ResolveTarget(const ToolArgs& args, const vragent_info& info, const std::
     return target;
 }
 
-ToolResult ApplyRule(const Target& target, int match, int placement, bool advance)
+ToolResult ApplyRule(const Target& target, int match, int placement, int depth, bool advance)
 {
     const vragent_signature signature = target.signature;
     struct Result
@@ -1156,9 +1169,9 @@ ToolResult ApplyRule(const Target& target, int match, int placement, bool advanc
         std::string error;
         vragent_info info{};
     };
-    const Result result = RunOnEmuThread<Result>([signature, match, placement] {
+    const Result result = RunOnEmuThread<Result>([signature, match, placement, depth] {
         Result r;
-        r.ok = CoreAgentGfxSetRule(signature, match, placement) && CoreAgentGfxGetInfo(r.info);
+        r.ok = CoreAgentGfxSetRule(signature, match, placement, depth) && CoreAgentGfxGetInfo(r.info);
         if (!r.ok)
         {
             r.error = CoreGetError();
@@ -1178,10 +1191,11 @@ ToolResult ApplyRule(const Target& target, int match, int placement, bool advanc
     }
     else
     {
-        text = std::format("Rule: {} ({}), match {} -> {}{}.", target.label, FormatSignature(signature),
-                           MatchName(match), PlacementName(placement),
-                           g_capture.valid && g_capture.rom == result.info.rom_name ? MatchedElements(signature, match)
-                                                                                    : "");
+        text = std::format("Rule: {} ({}), match {}{} -> {}{}.", target.label, FormatSignature(signature),
+                           MatchName(match), DepthFilterText(depth), PlacementName(placement),
+                           g_capture.valid && g_capture.rom == result.info.rom_name
+                               ? MatchedElements(signature, match, depth)
+                               : "");
     }
     text += " " + RulesHeader(result.info);
     text += ShowVRChange(advance, false);
@@ -1201,7 +1215,8 @@ ToolResult SetElementRule(const ToolArgs& args)
         throw ToolError("placement scene is automatic only (3D in the world): screen, background, whole_view, "
                         "hidden, or auto to remove the rule.");
     }
-    return ApplyRule(target, match, placement, args.GetBool("advance", true));
+    const int depth = ParseName(args.GetString("depth_compare", "any"), DEPTH_NAMES, 0, "depth_compare");
+    return ApplyRule(target, match, placement, depth, args.GetBool("advance", true));
 }
 
 ToolResult RemoveElementRule(const ToolArgs& args)
@@ -1221,7 +1236,7 @@ ToolResult RemoveElementRule(const ToolArgs& args)
                                     target.label, FormatSignature(target.signature)));
     }
     return ApplyRule(target, target.match >= 0 ? target.match : VRAGENT_MATCH_TEXTURE_COMBINER, VRAGENT_PLACE_AUTO,
-                     args.GetBool("advance", true));
+                     VRAGENT_DEPTH_ANY, args.GetBool("advance", true));
 }
 
 ToolResult SaveElementRules(const ToolArgs&)
@@ -1402,6 +1417,59 @@ void ClearAgentElements()
     }
 }
 
+ElementCapture MakeElementCapture(u32 id, std::string rom, std::vector<vragent_draw> draws, u32 dropped)
+{
+    ElementCapture capture;
+    capture.valid = true;
+    capture.id = id;
+    capture.rom = std::move(rom);
+    capture.asked = 1;
+    capture.recorded = 1;
+    capture.immersive = draws.empty() ? 0 : 1;
+    capture.dropped = dropped;
+    capture.complete = true;
+    capture.draws = std::move(draws);
+    BuildElements(capture);
+    return capture;
+}
+
+std::string SummarizeElementCapture(const ElementCapture& capture)
+{
+    return Summary(capture);
+}
+
+std::string FormatDrawLine(const ElementCapture& capture, u32 index)
+{
+    return index < capture.draws.size() ? DrawLine(capture, index) : std::string();
+}
+
+std::string FormatElementLine(const ElementCapture& capture, u32 element)
+{
+    return element < capture.elements.size() ? ElementLine(capture, element) : std::string();
+}
+
+std::string DescribeElementDraw(const ElementCapture& capture, u32 index)
+{
+    return index < capture.draws.size() ? DrawDetails(capture, index) : std::string();
+}
+
+std::optional<u32> FindElementDraw(const ElementCapture& capture, u32 frame, u32 index)
+{
+    for (u32 i = 0; i < capture.draws.size(); i++)
+    {
+        if (capture.draws[i].frame == frame && capture.draws[i].index == index)
+        {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+void SetLastElementCapture(ElementCapture capture)
+{
+    g_capture = std::move(capture);
+}
+
 void RegisterElementTools(ToolRegistry& registry)
 {
     registry.Add(
@@ -1531,7 +1599,11 @@ void RegisterElementTools(ToolRegistry& registry)
                     "What the rule compares besides kind and before/after 3D: texture_combiner (default: this "
                     "element only), texture (every draw with the texture) or combiner (every draw with the "
                     "combiner).",
-                    {"texture_combiner", "texture", "combiner"});
+                    {"texture_combiner", "texture", "combiner"})
+            .String("depth_compare",
+                    "Also only the draws whose depth compare (the render mode's Z_CMP, get_draw shows it) is on "
+                    "or off: any (default), on or off. Rules with it apply before those without.",
+                    {"any", "on", "off"});
         registry.Add(
             {.name = "set_element_rule",
              .title = "Place an element",

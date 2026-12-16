@@ -39,6 +39,7 @@ Server::Server()
     RegisterCodeTools(m_registry);
     RegisterDebugTools(m_registry);
     RegisterExperimentTools(m_registry);
+    RegisterReportTools(m_registry);
 }
 
 Server::~Server() = default;
@@ -120,7 +121,8 @@ void Server::Start(u16 port, const std::string& token)
     m_last_error.clear();
     InstallSettingsSaveHook();
 
-    if (!EmuThread::Get().Install())
+    m_tick = EmuThread::Get().Acquire();
+    if (!m_tick)
     {
         LogBuffer::Get().AddServerLine("the core has no agent functions: emulation tools will not work");
     }
@@ -143,7 +145,11 @@ void Server::Stop()
     ClearAgentMemory();
     ClearAgentCodes();
     ClearAgentDebug();
-    EmuThread::Get().Uninstall();
+    if (m_tick)
+    {
+        EmuThread::Get().Release();
+        m_tick = false;
+    }
     m_stopping.store(false);
 
     std::lock_guard lock(m_mutex);

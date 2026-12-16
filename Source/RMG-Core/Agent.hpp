@@ -319,6 +319,20 @@ bool CoreAgentGfxGetInfo(vragent_info& info);
 // on failure
 int CoreAgentGfxCapture(uint32_t frames);
 
+// version 2 (GLideN64-VR): the draw map, the notice
+bool CoreHasAgentGfxDrawMap(void);
+
+// CoreAgentGfxCapture with VRAGENT_CAPTURE_* flags; with
+// VRAGENT_CAPTURE_DRAW_MAP, one picture and its draw map
+int CoreAgentGfxCaptureEx(uint32_t frames, uint32_t flags);
+
+// an eye's draw map (0 left, 1 right); `cells` (may be null): rows top
+// to bottom, each a draw index + 1 (0: none)
+bool CoreAgentGfxGetDrawMap(int eye, vragent_draw_map& map, std::vector<uint16_t>* cells);
+
+// a line shown in the headset for `milliseconds`
+bool CoreAgentGfxNotice(const std::string& text, uint32_t milliseconds);
+
 // up to `count` draws of the last capture from `first`
 bool CoreAgentGfxGetDraws(uint32_t first, uint32_t count, std::vector<vragent_draw>& draws);
 
@@ -330,8 +344,10 @@ bool CoreAgentGfxSetPreview(int mode, const std::vector<vragent_matcher>& matche
 bool CoreAgentGfxGetRules(std::vector<vragent_rule>& rules);
 
 // the rule for exactly this signature (placement VRAGENT_PLACE_AUTO
-// removes it), in the session
-bool CoreAgentGfxSetRule(const vragent_signature& signature, int match, int placement);
+// removes it), in the session; depth: VRAGENT_DEPTH_* (ON or OFF needs
+// GLideN64-VR's VRAgent version 3)
+bool CoreAgentGfxSetRule(const vragent_signature& signature, int match, int placement,
+                         int depth = VRAGENT_DEPTH_ANY);
 
 // writes the rules in effect to the game's rules file
 bool CoreAgentGfxSaveRules(void);

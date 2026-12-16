@@ -53,9 +53,11 @@ class EmuThread final
 
     static EmuThread& Get();
 
-    // Installs the tick (the core needs Agent_SetTick). UI thread, with the server.
-    bool Install();
-    void Uninstall();
+    // Installs the tick (the core needs Agent_SetTick) for one user: the server while it runs, an
+    // issue report while it captures. The tick stays until the last user releases it. False (and not
+    // counted) when the core has no tick.
+    bool Acquire();
+    void Release();
     bool IsInstalled() const { return m_installed.load(); }
 
     // Runs `job` at the next tick of the kind `when` asks for and returns its result, or nullopt
@@ -98,6 +100,8 @@ class EmuThread final
     };
 
     EmuThread() = default;
+    bool Install();
+    void Uninstall();
     static void Tick(void* context, int point);
     void Post(const std::shared_ptr<Entry>& entry);
     // After a timeout: drops the job if it has not started; if it runs, waits a little more for it.
@@ -116,6 +120,8 @@ class EmuThread final
     std::deque<std::shared_ptr<Entry>> m_jobs;
     std::shared_ptr<const std::function<void()>> m_vi_hook;
     std::atomic<bool> m_installed{false};
+    std::mutex m_users_mutex;
+    int m_users = 0;
     std::atomic<std::chrono::steady_clock::rep> m_last_tick{0};
     std::atomic<u64> m_paused_ticks{0};
 };

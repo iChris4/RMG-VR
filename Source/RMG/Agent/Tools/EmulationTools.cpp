@@ -653,6 +653,35 @@ void SaveAgentState(const std::string& label)
     LogBuffer::Get().AddServerLine("saved " + ShowPath(path));
 }
 
+void SaveStateFile(const std::filesystem::path& path)
+{
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    bool stepped = false;
+    if (!RunStateCommand(
+            STATE_SAVED, [&] { return CoreSaveState(path); }, 30s, &stepped))
+    {
+        throw ToolError(std::format("The core could not write the savestate {}; see read_log.", ShowPath(path)));
+    }
+    LogBuffer::Get().AddServerLine("saved " + ShowPath(path));
+}
+
+void LoadStateFile(const std::filesystem::path& path)
+{
+    std::error_code error;
+    if (!std::filesystem::exists(path, error))
+    {
+        throw ToolError(std::format("There is no savestate {}.", ShowPath(path)));
+    }
+    bool stepped = false;
+    if (!RunStateCommand(
+            STATE_LOADED, [&] { return CoreLoadSaveState(path); }, 30s, &stepped))
+    {
+        throw ToolError(std::format("The core could not load the savestate {}; see read_log.", ShowPath(path)));
+    }
+    LogBuffer::Get().AddServerLine("loaded " + ShowPath(path));
+}
+
 void RegisterEmulationTools(ToolRegistry& registry)
 {
     registry.Add({.name = "get_status",

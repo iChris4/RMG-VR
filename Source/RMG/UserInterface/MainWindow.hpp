@@ -38,6 +38,11 @@
 
 namespace UserInterface
 {
+namespace Dialog
+{
+class IssueReportWindow;
+}
+
 class MainWindow : public QMainWindow, private Ui::MainWindow
 {
     Q_OBJECT
@@ -101,6 +106,10 @@ class MainWindow : public QMainWindow, private Ui::MainWindow
     QAction* action_Audio_IncreaseVolume   = nullptr;
     QAction* action_Audio_DecreaseVolume   = nullptr;
     QAction* action_Audio_ToggleVolumeMute = nullptr;
+    QAction* action_IssueReport_Hotkey     = nullptr;
+
+    // System > Issue Report, made when first used
+    Dialog::IssueReportWindow* issueReportWindow = nullptr;
 
     bool ui_SilentUpdateCheck = false;
 
@@ -151,6 +160,7 @@ class MainWindow : public QMainWindow, private Ui::MainWindow
 
 
     void initializeActions(void);
+    Dialog::IssueReportWindow* getIssueReportWindow(void);
     void configureActions(void);
     void connectActionSignals(void);
     void updateActions(bool inEmulation, bool isPaused);
@@ -188,6 +198,8 @@ class MainWindow : public QMainWindow, private Ui::MainWindow
     void on_Action_System_Pause(void);
     void on_Action_System_Screenshot(void);
     void on_Action_System_VRRecenter(void);
+    void on_Action_System_IssueReport(void);
+    void on_Action_IssueReport_Hotkey(void);
     void on_Action_System_LimitFPS(void);
     void on_Action_System_SpeedFactor(int factor);
     void on_Action_System_SaveState(void);

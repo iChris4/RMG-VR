@@ -1028,6 +1028,30 @@ bool HasVRPictures()
            info.imageWidth > 0;
 }
 
+std::vector<std::pair<std::string, std::string>> GetVRSettingValues(const std::string& game_section)
+{
+    std::vector<std::pair<std::string, std::string>> values;
+    for (const VRSetting& setting : Settings())
+    {
+        if (setting.game)
+        {
+            if (!game_section.empty())
+            {
+                values.emplace_back("Game." + StoredKey(setting),
+                                    FormatValue(setting, ReadValue(setting, game_section)));
+            }
+            continue;
+        }
+        values.emplace_back("VR." + std::string(setting.key), FormatValue(setting, ReadValue(setting, {})));
+    }
+    return values;
+}
+
+std::string DescribeUnsavedVRSettings()
+{
+    return ChangedList();
+}
+
 std::string DescribeVRSession()
 {
     CoreAgentVRInfo info;
