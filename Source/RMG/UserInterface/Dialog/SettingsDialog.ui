@@ -883,6 +883,27 @@
                     </layout>
                    </item>
                    <item>
+                    <layout class="QHBoxLayout" name="recordIssueKeyLayout">
+                     <item>
+                      <widget class="QLabel" name="recordIssueKeyLabel">
+                       <property name="toolTip">
+                        <string>Records the controllers' input for an issue report (up to 60 s), from a savestate; press it again to stop. In a VR session the second press saves the report at once (notes later) and resumes. Otherwise it opens the Issue Report window</string>
+                       </property>
+                       <property name="text">
+                        <string>Record Issue</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="KeybindButton" name="recordIssueKeyButton">
+                       <property name="text">
+                        <string/>
+                       </property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                   <item>
                     <layout class="QHBoxLayout" name="horizontalLayout_78">
                      <item>
                       <widget class="QLabel" name="label_75">

@@ -107,6 +107,7 @@ class MainWindow : public QMainWindow, private Ui::MainWindow
     QAction* action_Audio_DecreaseVolume   = nullptr;
     QAction* action_Audio_ToggleVolumeMute = nullptr;
     QAction* action_IssueReport_Hotkey     = nullptr;
+    QAction* action_RecordIssue_Hotkey     = nullptr;
 
     // System > Issue Report, made when first used
     Dialog::IssueReportWindow* issueReportWindow = nullptr;
@@ -200,6 +201,7 @@ class MainWindow : public QMainWindow, private Ui::MainWindow
     void on_Action_System_VRRecenter(void);
     void on_Action_System_IssueReport(void);
     void on_Action_IssueReport_Hotkey(void);
+    void on_Action_RecordIssue_Hotkey(void);
     void on_Action_System_LimitFPS(void);
     void on_Action_System_SpeedFactor(int factor);
     void on_Action_System_SaveState(void);

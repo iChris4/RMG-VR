@@ -154,12 +154,14 @@ std::string DescribeFile(std::string_view file)
         std::string_view prefix;
         std::string_view description;
     };
-    static constexpr std::array<Known, 19> KNOWN = {{
+    // the first that matches: the longer names first
+    static constexpr Known KNOWN[] = {
         {"screenshot-left.png", "the left eye's picture, as the headset showed it"},
         {"screenshot-right.png", "the right eye's picture"},
         {"screenshot.png", "RMG's window when the report was made"},
         {"screenshot-marked", "the picture with the numbered pins and boxes"},
         {"state.sav", "savestate, saved first: the picture is `frames_to_picture` frame steps after its load"},
+        {"pins/frame-", "a recording frame with the numbered pins put on it"},
         {"pins/", "the pinned draw: its signature, placement, rule, texture, bounds, its element, the "
                   "set_element_rule arguments for it"},
         {"capture/summary.txt", "the captured picture's draws by kind and placement"},
@@ -174,9 +176,18 @@ std::string DescribeFile(std::string_view file)
         {"config/element-rules.ini", "the game's GLideN64-VR element rules file then"},
         {"config/cheats.txt", "the cheats enabled then"},
         {"log.txt", "the last log lines"},
+        {"recording/start.sav", "the savestate the recording starts from (play_report loads it)"},
+        {"recording/inputs.jsonl", "each controller command the game read: its VI from the start, the controller, "
+                                   "buttons, stick and the exact value"},
+        {"recording/vr-input.jsonl",
+         "the head pose at each VI the game read its controllers, for reference (a playback keeps the live head)"},
+        {"recording/info.json", "the recording's game, length and counts"},
+        {"recording/frames/frames.jsonl", "one line per frame: its picture, time and the commands played before it"},
+        {"recording/frames/info.json", "how the frames were drawn"},
+        {"recording/frames/", "the recording's pictures, one JPEG per frame (render_report_frames draws them)"},
         {"recording/", "the recording of the inputs before the report"},
         {"report.json", "this report for tools"},
-    }};
+    };
     for (const Known& known : KNOWN)
     {
         if (file.starts_with(known.prefix))
@@ -203,6 +214,24 @@ std::vector<std::string> ListFolderFiles(const std::string& folder)
         std::replace(files.back().begin(), files.back().end(), '\\', '/');
     }
     std::ranges::sort(files);
+    // the recording's frames as one entry: "recording/frames/000000.jpg to 000211.jpg"
+    constexpr std::string_view FRAMES = "recording/frames/";
+    std::vector<std::string> frames;
+    std::erase_if(files, [&](const std::string& file) {
+        if (!file.starts_with(FRAMES) || !file.ends_with(".jpg") || file.find('/', FRAMES.size()) != std::string::npos)
+        {
+            return false;
+        }
+        frames.push_back(file);
+        return true;
+    });
+    if (!frames.empty())
+    {
+        const std::string entry = frames.size() == 1
+                                      ? frames.front()
+                                      : std::format("{} to {}", frames.front(), frames.back().substr(FRAMES.size()));
+        files.insert(std::ranges::lower_bound(files, entry), entry);
+    }
     return files;
 }
 
@@ -455,6 +484,10 @@ std::string ToJson(const Report& report)
             entry["v2"] = Num(pin.v2);
         }
         entry["note"] = Str(pin.note);
+        if (pin.frame >= 0)
+        {
+            entry["frame"] = Num(static_cast<double>(pin.frame));
+        }
         entry["draw"] = Num(static_cast<double>(pin.draw));
         entry["draw_row"] = Str(pin.draw_row);
         entry["element"] = Str(pin.element);
@@ -549,6 +582,7 @@ std::optional<Report> FromJson(const std::string& json, std::string* error)
             pin.u2 = static_cast<float>(GetNumber(object, "u2", pin.u));
             pin.v2 = static_cast<float>(GetNumber(object, "v2", pin.v));
             pin.note = GetString(object, "note");
+            pin.frame = std::max<std::int64_t>(static_cast<std::int64_t>(GetNumber(object, "frame", -1.0)), -1);
             pin.draw = static_cast<std::int64_t>(GetNumber(object, "draw", -1.0));
             pin.draw_row = GetString(object, "draw_row");
             pin.element = GetString(object, "element");
@@ -585,6 +619,11 @@ std::string ToMarkdown(const Report& report, const std::vector<std::string>& fil
         md += std::format("- The picture: {} frame step(s) after loading state.sav (load_report goes there)\n",
                           report.frames_to_picture);
     }
+    if (report.has_recording)
+    {
+        md += "- Recording: the controllers' input from recording/start.sav to the report (Record Issue); "
+              "play_report replays it, recording/frames/ has its pictures once drawn (render_report_frames)\n";
+    }
     if (report.needs_notes)
     {
         md += "- Made with the hotkey in the headset: the notes and pins may still be missing.\n";
@@ -600,12 +639,27 @@ std::string ToMarkdown(const Report& report, const std::vector<std::string>& fil
     }
     for (const Pin& pin : report.pins)
     {
-        md += std::format("{}. {}, ", pin.number, EyeName(report, pin.eye));
+        if (pin.frame >= 0)
+        {
+            md += std::format("{}. Frame {} of the recording (recording/frames/{:06}.jpg, marked in "
+                              "pins/frame-{:06}.png), ",
+                              pin.number, pin.frame, pin.frame, pin.frame);
+        }
+        else
+        {
+            md += std::format("{}. {}, ", pin.number, EyeName(report, pin.eye));
+        }
         md += pin.box ? std::format("box {:.1f}%,{:.1f}% to {:.1f}%,{:.1f}%", pin.u * 100.0f, pin.v * 100.0f,
                                     pin.u2 * 100.0f, pin.v2 * 100.0f)
                       : std::format("at {:.1f}%,{:.1f}%", pin.u * 100.0f, pin.v * 100.0f);
         md += std::format(" of the picture: {}\n", pin.note.empty() ? "(no note)" : pin.note);
-        if (pin.draw >= 0)
+        if (pin.frame >= 0)
+        {
+            md += std::format("   - No draw: the draw map is the report picture's. play_report frame={} stops on "
+                              "that frame.\n",
+                              pin.frame);
+        }
+        else if (pin.draw >= 0)
         {
             md += std::format("   - Draw #{} (pins/{}.txt): {}\n", pin.draw, pin.number,
                               pin.draw_row.empty() ? "-" : pin.draw_row);

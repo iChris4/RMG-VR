@@ -193,6 +193,18 @@ void ReportImageView::keyPressEvent(QKeyEvent* event)
     case Qt::Key_Right:
         emit this->StepRequested(1);
         return;
+    case Qt::Key_PageUp:
+        emit this->StepRequested(-10);
+        return;
+    case Qt::Key_PageDown:
+        emit this->StepRequested(10);
+        return;
+    case Qt::Key_Home:
+        emit this->StepRequested(-STEP_ALL);
+        return;
+    case Qt::Key_End:
+        emit this->StepRequested(STEP_ALL);
+        return;
     default:
         QWidget::keyPressEvent(event);
     }

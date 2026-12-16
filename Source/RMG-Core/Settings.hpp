@@ -184,6 +184,7 @@ enum class SettingsID
     KeyBinding_GSButton,
     KeyBinding_VRRecenter,
     KeyBinding_IssueReport,
+    KeyBinding_RecordIssue,
     KeyBinding_SaveStateSlot0,
     KeyBinding_SaveStateSlot1,
     KeyBinding_SaveStateSlot2,

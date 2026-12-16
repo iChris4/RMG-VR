@@ -120,6 +120,8 @@ add_library(RMG-Agent STATIC
     Agent/Frontend.cpp
     Agent/HttpServer.cpp
     Agent/Instructions.cpp
+    Agent/IssueReport/InputRecorder.cpp
+    Agent/IssueReport/RecordingFrames.cpp
     Agent/IssueReport/Report.cpp
     Agent/IssueReport/ReportCapture.cpp
     Agent/LogBuffer.cpp

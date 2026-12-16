@@ -69,6 +69,8 @@ bool CoreApi::Hook(m64p_dynlib_handle handle)
     this->AgentGetVRInfo = reinterpret_cast<ptr_Agent_GetVRInfo>(CoreGetLibrarySymbol(handle, "Agent_GetVRInfo"));
     this->AgentSetEyeCapture = reinterpret_cast<ptr_Agent_SetEyeCapture>(CoreGetLibrarySymbol(handle, "Agent_SetEyeCapture"));
     this->AgentReadEye = reinterpret_cast<ptr_Agent_ReadEye>(CoreGetLibrarySymbol(handle, "Agent_ReadEye"));
+    this->AgentSetInputHook = reinterpret_cast<ptr_Agent_SetInputHook>(CoreGetLibrarySymbol(handle, "Agent_SetInputHook"));
+    this->AgentReadEyeScaled = reinterpret_cast<ptr_Agent_ReadEyeScaled>(CoreGetLibrarySymbol(handle, "Agent_ReadEyeScaled"));
 
     this->handle = handle;
     this->hooked = true;
@@ -120,6 +122,8 @@ bool CoreApi::Unhook(void)
     this->AgentGetVRInfo = nullptr;
     this->AgentSetEyeCapture = nullptr;
     this->AgentReadEye = nullptr;
+    this->AgentSetInputHook = nullptr;
+    this->AgentReadEyeScaled = nullptr;
 
     this->handle = nullptr;
     this->hooked = false;

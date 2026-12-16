@@ -10,6 +10,7 @@
  */
 #include "ReportCapture.hpp"
 #include "Paths.hpp"
+#include "RecordingFrames.hpp"
 
 #include "../CallGate.hpp"
 #include "../EmuThread.hpp"
@@ -789,6 +790,20 @@ struct Canvas
 
 std::string PinText(const Capture& capture, const Pin& pin)
 {
+    if (pin.frame >= 0)
+    {
+        std::string text = std::format("Pin {}, frame {} of the recording ({}): {}\n", pin.number, pin.frame,
+                                       GetFrameFile(static_cast<u32>(pin.frame)),
+                                       pin.note.empty() ? "(no note)" : pin.note);
+        text += pin.box ? std::format("A box from {:.1f}%,{:.1f}% to {:.1f}%,{:.1f}% of the frame.\n\n", pin.u * 100.0f,
+                                      pin.v * 100.0f, pin.u2 * 100.0f, pin.v2 * 100.0f)
+                        : std::format("At {:.1f}%,{:.1f}% of the frame.\n\n", pin.u * 100.0f, pin.v * 100.0f);
+        text += std::format("pins/frame-{:06}.png shows it. No draw: the draw map is the report picture's. "
+                            "play_report frame={} stops the recording's playback on that frame, then capture_frame "
+                            "and screenshot look at it.\n",
+                            pin.frame, pin.frame);
+        return text;
+    }
     std::string text = std::format("Pin {}, {}: {}\n", pin.number,
                                    !capture.vr ? "RMG's window" : (pin.eye == 0 ? "left eye" : "right eye"),
                                    pin.note.empty() ? "(no note)" : pin.note);
@@ -878,7 +893,9 @@ std::shared_ptr<Capture> CaptureReport(const CaptureOptions& options, std::strin
             capture->good_name = rom->good_name;
             capture->md5 = rom->md5;
         }
-        capture->folder = CreatePendingFolder(capture->created);
+        // a recording's report goes into its folder (recording/ is there)
+        capture->folder = options.recording ? options.recording->folder : CreatePendingFolder(capture->created);
+        capture->recording = options.recording;
 
         const std::string speed = ReadSpeed();
         capture->was_paused = Agent::IsPaused();
@@ -1120,6 +1137,10 @@ std::shared_ptr<Capture> CaptureReport(const CaptureOptions& options, std::strin
             }
         }
         const int cpu = CoreAgentGetCpuEmulator();
+        if (capture->recording)
+        {
+            facts.emplace_back("Recording", DescribeRecording(*capture->recording));
+        }
         facts.emplace_back("CPU emulator", CpuEmulatorName(cpu));
         facts.emplace_back("Speed before the report", speed);
         facts.emplace_back("RMG", CoreGetVersion());
@@ -1152,12 +1173,17 @@ std::shared_ptr<Capture> CaptureReport(const CaptureOptions& options, std::strin
         {
             *error = e.what();
         }
+        if (options.recording)
+        {
+            // the recording's folder stays for the caller
+            capture->folder.clear();
+        }
         DiscardCapture(*capture);
         return nullptr;
     }
 }
 
-bool QuickReport(std::string* message, std::string* error)
+bool QuickReport(std::string* message, std::string* error, std::optional<RecordingSummary> recording)
 {
     TickHold tick;
     // the headset shows how it went; the game goes on as it was
@@ -1195,9 +1221,16 @@ bool QuickReport(std::string* message, std::string* error)
         return false;
     };
 
-    const std::shared_ptr<Capture> capture = CaptureReport({}, error);
+    CaptureOptions options;
+    options.recording = std::move(recording);
+    const std::shared_ptr<Capture> capture = CaptureReport(options, error);
     if (!capture)
     {
+        if (options.recording)
+        {
+            // nothing captures it again in the headset
+            DeletePendingFolder(options.recording->folder);
+        }
         return fail();
     }
     Report report;
@@ -1447,6 +1480,15 @@ std::int64_t FindDrawAt(const Capture& capture, std::uint32_t eye, float u, floa
 
 void ResolvePin(const Capture& capture, Pin& pin)
 {
+    if (pin.frame >= 0)
+    {
+        // a recording frame: the draw map is the report picture's
+        pin.eye = 0;
+        pin.draw = -1;
+        pin.draw_row.clear();
+        pin.element.clear();
+        return;
+    }
     const float u = pin.box ? (pin.u + pin.u2) * 0.5f : pin.u;
     const float v = pin.box ? (pin.v + pin.v2) * 0.5f : pin.v;
     pin.draw = FindDrawAt(capture, pin.eye, u, v);
@@ -1505,7 +1547,7 @@ std::vector<std::uint8_t> DrawPins(const Image& image, const std::vector<Pin>& p
     const int radius = std::max(8, static_cast<int>(image.width) / 60);
     for (const Pin& pin : pins)
     {
-        if (pin.eye != image.eye)
+        if (pin.eye != image.eye || pin.frame >= 0)
         {
             continue;
         }
@@ -1585,6 +1627,7 @@ bool SaveReport(Capture& capture, Report& report, std::string* error)
     report.facts = capture.facts;
     report.settings = capture.settings;
     report.warnings = capture.warnings;
+    report.has_recording = capture.recording.has_value() || HasRecording(capture.folder);
     if (Agent::StripWhitespace(report.title).empty())
     {
         report.title = DefaultTitle(report.what_wrong);
@@ -1637,7 +1680,8 @@ bool SaveReport(Capture& capture, Report& report, std::string* error)
             continue;
         }
         const std::string path = capture.folder + "/" + GetMarkedScreenshotFile(capture.vr, eye);
-        const bool has_pins = std::ranges::any_of(report.pins, [eye](const Pin& pin) { return pin.eye == eye; });
+        const bool has_pins =
+            std::ranges::any_of(report.pins, [eye](const Pin& pin) { return pin.eye == eye && pin.frame < 0; });
         if (!has_pins)
         {
             std::filesystem::remove(ToPath(path), fs_error);
@@ -1645,7 +1689,50 @@ bool SaveReport(Capture& capture, Report& report, std::string* error)
         }
         SavePng(path, DrawPins(*screenshot, report.pins), screenshot->width, screenshot->height);
     }
+    WriteFramePins(capture.folder, report.pins);
     return WriteReport(report, error);
+}
+
+void WriteFramePins(const std::string& folder, const std::vector<Pin>& pins)
+{
+    std::error_code fs_error;
+    for (const auto& entry : std::filesystem::directory_iterator(ToPath(folder + "/pins"), fs_error))
+    {
+        if (ToUtf8(entry.path().filename()).starts_with("frame-"))
+        {
+            std::error_code remove_error;
+            std::filesystem::remove(entry.path(), remove_error);
+        }
+    }
+    std::set<std::int64_t> frames;
+    for (const Pin& pin : pins)
+    {
+        if (pin.frame >= 0)
+        {
+            frames.insert(pin.frame);
+        }
+    }
+    for (const std::int64_t frame : frames)
+    {
+        std::optional<Image> image = LoadPng(folder + "/" + GetFrameFile(static_cast<u32>(frame)));
+        if (!image)
+        {
+            continue; // the frames are not drawn (yet)
+        }
+        std::vector<Pin> on_frame;
+        for (const Pin& pin : pins)
+        {
+            if (pin.frame == frame)
+            {
+                on_frame.push_back(pin);
+                on_frame.back().frame = -1;
+                on_frame.back().eye = 0;
+            }
+        }
+        image->eye = 0;
+        SavePng(std::format("{}/pins/frame-{:06}.png", folder, frame), DrawPins(*image, on_frame), image->width,
+                image->height);
+    }
 }
 
 void DiscardCapture(Capture& capture)
