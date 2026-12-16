@@ -12,6 +12,7 @@
 #include <Graphics/Context.h>
 #include <Graphics/Parameters.h>
 #include <DisplayWindow.h>
+#include <VR/VRPresenter.h>
 #include <algorithm>
 
 using namespace graphics;
@@ -185,7 +186,7 @@ u32 RGBA32ToABGR32(u32 col, bool _fullAlpha)
 	return ((a << 24) | (b << 16) | (g << 8) | r);
 }
 
-void RDRAMtoColorBuffer::_copyFromRDRAM(u32 _height, bool _fullAlpha)
+bool RDRAMtoColorBuffer::_copyFromRDRAM(u32 _height, bool _fullAlpha)
 {
 	Cleaner cleaner(this);
 
@@ -193,7 +194,7 @@ void RDRAMtoColorBuffer::_copyFromRDRAM(u32 _height, bool _fullAlpha)
 	// writes through it, either directly or as the source of the texture
 	// upload, so there is nothing sensible to do without it.
 	if (m_pbuf == nullptr)
-		return;
+		return false;
 
 	const u32 address = m_pCurBuffer->m_startAddress;
 	const u32 width = m_pCurBuffer->m_width;
@@ -256,7 +257,7 @@ void RDRAMtoColorBuffer::_copyFromRDRAM(u32 _height, bool _fullAlpha)
 	}
 
 	if (!bCopy)
-		return;
+		return false;
 
 	const u32 cycleType = gDP.otherMode.cycleType;
 	gDP.otherMode.cycleType = G_CYC_COPY;
@@ -306,6 +307,7 @@ void RDRAMtoColorBuffer::_copyFromRDRAM(u32 _height, bool _fullAlpha)
 	gSP.textureTile[0] = pTile0;
 
 	gDP.changed |= CHANGED_RENDERMODE | CHANGED_COMBINE;
+	return true;
 }
 
 void RDRAMtoColorBuffer::copyFromRDRAM(u32 _address, bool _bCFB)
@@ -331,7 +333,11 @@ void RDRAMtoColorBuffer::copyFromRDRAM(u32 _address, bool _bCFB)
 	if (height == 0)
 		return;
 
-	_copyFromRDRAM(height, _bCFB);
+	const u32 bufferAddress = m_pCurBuffer->m_startAddress;
+	// the CPU wrote the picture the VI shows (Rayman 2's level transitions): in VR it is no longer
+	// the picture of an eye walk
+	if (_copyFromRDRAM(height, _bCFB) && _bCFB)
+		vr::Presenter::get().noteCpuPicture(bufferAddress);
 }
 
 void RDRAMtoColorBuffer::copyFromRDRAM(FrameBuffer * _pBuffer)

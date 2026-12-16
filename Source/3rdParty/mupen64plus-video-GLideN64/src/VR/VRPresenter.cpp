@@ -327,6 +327,7 @@ bool Presenter::noteColorImage(u32 _address, u32 _width, bool _mainPicture)
 	record.immersive = immersive;
 	record.stereo = stereo.isShifting();
 	record.frameId = m_frame.frame_id;
+	record.cpuPicture = false;
 	if (immersive) {
 		record.views[0] = m_frame.view[0];
 		record.views[1] = m_frame.view[1];
@@ -360,6 +361,18 @@ bool Presenter::noteColorImage(u32 _address, u32 _width, bool _mainPicture)
 		return true;
 	}
 	return false;
+}
+
+void Presenter::noteCpuPicture(u32 _address)
+{
+	if (!m_session)
+		return;
+	const auto record = m_records.find(_address);
+	if (record == m_records.end())
+		return;
+	if (!record->second.cpuPicture)
+		trace("  cpu picture %08x (%s)", _address, record->second.immersive ? "immersive" : "screen");
+	record->second.cpuPicture = true;
 }
 
 // ---------------------------------------------------------------- images
@@ -562,7 +575,8 @@ void Presenter::_presentScreen(const BufferRecord * _record, const ScreenPart * 
 		return;
 
 	m_aspect = static_cast<f32>(_areaWidth) / static_cast<f32>(_areaHeight);
-	const bool stereo = _record != nullptr && _record->stereo;
+	// a picture the CPU wrote is the same for both eyes
+	const bool stereo = _record != nullptr && _record->stereo && !_record->cpuPicture;
 	bool drawn = _drawEye(0, stereo, _parts, _count, _areaX, _areaY, _areaWidth, _areaHeight);
 	if (stereo)
 		drawn = _drawEye(1, stereo, _parts, _count, _areaX, _areaY, _areaWidth, _areaHeight) && drawn;
@@ -597,7 +611,9 @@ void Presenter::_presentImmersive(FrameBuffer * _pBuffer, const BufferRecord & _
 		}
 		if (fbo.isNotNull()) {
 			FrameBuffer * pSource = _pBuffer;
-			if (eye == 0) {
+			// the left walk's copy, unless the CPU wrote the picture since: then the
+			// buffer holds it for both eyes (drawn from the right eye's view)
+			if (eye == 0 && !_record.cpuPicture) {
 				FrameBuffer * pLeftEye = StereoFrames::get().leftEye(_pBuffer);
 				if (pLeftEye != nullptr)
 					pSource = pLeftEye;

@@ -56,6 +56,11 @@ public:
 	// own camera sees.
 	bool noteColorImage(u32 _address, u32 _width, bool _mainPicture);
 
+	// The CPU wrote the picture in the buffer at _address (copied from RDRAM
+	// at a VI, no display list since): it is one flat picture now, the same
+	// for both eyes, until the game draws there again.
+	void noteCpuPicture(u32 _address);
+
 	// One rect copy drawn for the window: its source N64 buffer, and its
 	// parameters in window coordinates with Y measured from the top (invertY).
 	struct ScreenPart
@@ -86,6 +91,7 @@ private:
 		m64p_vr_view views[2];    // views the immersive picture was drawn with
 		u64 frameId = 0;          // and their frame_id
 		u32 width = 0, height = 0;  // picture size in N64 pixels
+		bool cpuPicture = false;  // the CPU wrote it since (noteCpuPicture)
 	};
 
 	void _readSettings(bool _logChange);
