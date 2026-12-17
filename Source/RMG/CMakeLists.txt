@@ -78,6 +78,8 @@ set(RMG_SOURCES
     Utilities/QtMessageBox.cpp
     OnScreenDisplay.cpp
     VR/ElementSelector.cpp
+    VR/VRMenu.cpp
+    VR/VRMenuWidgets.cpp
     Callbacks.cpp
     VidExt.cpp
     main.cpp

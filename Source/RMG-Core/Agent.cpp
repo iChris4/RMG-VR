@@ -795,6 +795,128 @@ CORE_EXPORT bool CoreAgentReadEye(int eye, CoreAgentEyePicture& picture, int max
     return true;
 }
 
+CORE_EXPORT bool CoreHasAgentVRMenu(void)
+{
+    return CoreHasAgentVR() &&
+            m64p::Core.AgentSetVRAim != nullptr &&
+            m64p::Core.AgentGetVRMenu != nullptr &&
+            m64p::Core.AgentReadVRMenu != nullptr;
+}
+
+CORE_EXPORT bool CoreAgentSetVRAim(const CoreAgentAim* aim)
+{
+    if (!CoreHasAgentVRMenu())
+    {
+        CoreSetError("CoreAgentSetVRAim Failed: the core has no VR menu");
+        return false;
+    }
+
+    m64p_agent_aim_v1 core = {};
+    core.size = sizeof(core);
+    if (aim != nullptr)
+    {
+        for (int hand = 0; hand < 2; hand++)
+        {
+            const CoreAgentHead& pose = aim->pose[hand];
+            core.valid[hand] = aim->valid[hand] ? 1 : 0;
+            core.pose[hand] = {pose.yaw, pose.pitch, pose.roll, pose.x, pose.y, pose.z};
+            core.at_canvas[hand] = aim->atCanvas[hand] ? 1 : 0;
+            core.canvas_x[hand] = aim->canvasX[hand];
+            core.canvas_y[hand] = aim->canvasY[hand];
+        }
+    }
+    m64p_error ret = m64p::Core.AgentSetVRAim(aim != nullptr ? &core : nullptr);
+    return ret == M64ERR_SUCCESS || set_agent_error("CoreAgentSetVRAim m64p::Core.AgentSetVRAim()", ret);
+}
+
+CORE_EXPORT bool CoreAgentGetVRMenu(CoreAgentVRMenu& menu)
+{
+    if (!CoreHasAgentVRMenu())
+    {
+        CoreSetError("CoreAgentGetVRMenu Failed: the core has no VR menu");
+        return false;
+    }
+
+    m64p_agent_vr_menu_v1 core = {};
+    core.size = sizeof(core);
+    m64p_error ret = m64p::Core.AgentGetVRMenu(&core);
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentGetVRMenu m64p::Core.AgentGetVRMenu()", ret);
+    }
+
+    menu.callback = core.callback != 0;
+    menu.open = core.open != 0;
+    menu.openSerial = core.open_serial;
+    menu.toast = core.toast != 0;
+    menu.withheld = core.withheld != 0;
+    menu.pickArmed = core.pick_armed != 0;
+    menu.pickHand = core.pick_hand;
+    menu.picks = core.picks;
+    menu.pickU = core.pick_u;
+    menu.pickV = core.pick_v;
+    menu.pickInPicture = core.pick_in_picture != 0;
+    for (int hand = 0; hand < 2; hand++)
+    {
+        menu.tracked[hand] = core.tracked[hand] != 0;
+        menu.onPanel[hand] = core.on_panel[hand] != 0;
+        menu.x[hand] = core.x[hand];
+        menu.y[hand] = core.y[hand];
+        menu.presses[hand] = core.presses[hand];
+        menu.releases[hand] = core.releases[hand];
+        menu.wheel[hand] = core.wheel[hand];
+    }
+    menu.panelWidth = core.panel_width;
+    menu.panelHeight = core.panel_height;
+    menu.panelDistance = core.panel_distance;
+    menu.drawn = core.drawn;
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentReadVRMenu(std::vector<uint8_t>& rgba, int& width, int& height)
+{
+    if (!CoreHasAgentVRMenu())
+    {
+        CoreSetError("CoreAgentReadVRMenu Failed: the core has no VR menu");
+        return false;
+    }
+
+    int w = 0, h = 0;
+    m64p_error ret = m64p::Core.AgentReadVRMenu(nullptr, 0, &w, &h);
+    if (ret == M64ERR_NOT_INIT)
+    {
+        CoreSetError("CoreAgentReadVRMenu Failed: no panel image was drawn yet");
+        return false;
+    }
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentReadVRMenu m64p::Core.AgentReadVRMenu()", ret);
+    }
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192)
+    {
+        CoreSetError("CoreAgentReadVRMenu Failed: the panel image is empty");
+        return false;
+    }
+
+    const size_t pitch = static_cast<size_t>(w) * 4;
+    std::vector<uint8_t> bottomUp(pitch * static_cast<size_t>(h));
+    ret = m64p::Core.AgentReadVRMenu(bottomUp.data(), bottomUp.size(), &w, &h);
+    if (ret != M64ERR_SUCCESS)
+    {
+        return set_agent_error("CoreAgentReadVRMenu m64p::Core.AgentReadVRMenu()", ret);
+    }
+
+    rgba.resize(bottomUp.size());
+    for (int y = 0; y < h; y++)
+    {
+        std::memcpy(rgba.data() + static_cast<size_t>(y) * pitch,
+                    bottomUp.data() + static_cast<size_t>(h - 1 - y) * pitch, pitch);
+    }
+    width = w;
+    height = h;
+    return true;
+}
+
 CORE_EXPORT bool CoreHasAgentGfx(void)
 {
     ptr_VRAgent_GetVersion getVersion = get_gfx_function<ptr_VRAgent_GetVersion>("VRAgent_GetVersion");

@@ -71,6 +71,14 @@ bool CoreApi::Hook(m64p_dynlib_handle handle)
     this->AgentReadEye = reinterpret_cast<ptr_Agent_ReadEye>(CoreGetLibrarySymbol(handle, "Agent_ReadEye"));
     this->AgentSetInputHook = reinterpret_cast<ptr_Agent_SetInputHook>(CoreGetLibrarySymbol(handle, "Agent_SetInputHook"));
     this->AgentReadEyeScaled = reinterpret_cast<ptr_Agent_ReadEyeScaled>(CoreGetLibrarySymbol(handle, "Agent_ReadEyeScaled"));
+    this->VRMenuSetCallback = reinterpret_cast<ptr_VR_MenuSetCallback>(CoreGetLibrarySymbol(handle, "VR_MenuSetCallback"));
+    this->VRMenuSetOpen = reinterpret_cast<ptr_VR_MenuSetOpen>(CoreGetLibrarySymbol(handle, "VR_MenuSetOpen"));
+    this->VRMenuSetPick = reinterpret_cast<ptr_VR_MenuSetPick>(CoreGetLibrarySymbol(handle, "VR_MenuSetPick"));
+    this->VRMenuShowToast = reinterpret_cast<ptr_VR_MenuShowToast>(CoreGetLibrarySymbol(handle, "VR_MenuShowToast"));
+    this->VRMenuPulse = reinterpret_cast<ptr_VR_MenuPulse>(CoreGetLibrarySymbol(handle, "VR_MenuPulse"));
+    this->AgentSetVRAim = reinterpret_cast<ptr_Agent_SetVRAim>(CoreGetLibrarySymbol(handle, "Agent_SetVRAim"));
+    this->AgentGetVRMenu = reinterpret_cast<ptr_Agent_GetVRMenu>(CoreGetLibrarySymbol(handle, "Agent_GetVRMenu"));
+    this->AgentReadVRMenu = reinterpret_cast<ptr_Agent_ReadVRMenu>(CoreGetLibrarySymbol(handle, "Agent_ReadVRMenu"));
 
     this->handle = handle;
     this->hooked = true;
@@ -124,6 +132,14 @@ bool CoreApi::Unhook(void)
     this->AgentReadEye = nullptr;
     this->AgentSetInputHook = nullptr;
     this->AgentReadEyeScaled = nullptr;
+    this->VRMenuSetCallback = nullptr;
+    this->VRMenuSetOpen = nullptr;
+    this->VRMenuSetPick = nullptr;
+    this->VRMenuShowToast = nullptr;
+    this->VRMenuPulse = nullptr;
+    this->AgentSetVRAim = nullptr;
+    this->AgentGetVRMenu = nullptr;
+    this->AgentReadVRMenu = nullptr;
 
     this->handle = nullptr;
     this->hooked = false;

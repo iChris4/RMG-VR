@@ -18,6 +18,65 @@
 #include <string>
 
 //
+// Local Variables
+//
+
+static void (*l_MenuCallback)(void* context, const CoreVRMenuFrame& frame) = nullptr;
+static void* l_MenuContext = nullptr;
+
+//
+// Local Functions
+//
+
+static void vr_menu_callback(void*, const m64p_vr_menu_frame_v1* core)
+{
+    if (l_MenuCallback == nullptr || core == nullptr)
+    {
+        return;
+    }
+
+    CoreVRMenuFrame frame;
+    frame.sessionEnd = core->event == 2;
+    frame.texture = core->texture;
+    frame.srgb = core->is_srgb != 0;
+    frame.open = core->open != 0;
+    frame.openSerial = core->open_serial;
+    frame.toast = core->toast != 0;
+    frame.pickArmed = core->pick_armed != 0;
+    frame.pickHand = core->pick_hand;
+    frame.picks = core->picks;
+    frame.pickU = core->pick_u;
+    frame.pickV = core->pick_v;
+    frame.pickInPicture = core->pick_in_picture != 0;
+    frame.timeNs = core->time_ns;
+    for (int hand = 0; hand < 2; hand++)
+    {
+        const m64p_vr_menu_hand_v1& from = core->hand[hand];
+        CoreVRMenuHand& to = frame.hand[hand];
+        to.tracked = from.tracked != 0;
+        to.onPanel = from.on_panel != 0;
+        to.x = from.x;
+        to.y = from.y;
+        to.presses = from.presses;
+        to.releases = from.releases;
+        to.wheel = from.wheel;
+    }
+    l_MenuCallback(l_MenuContext, frame);
+}
+
+static bool vr_menu_result(const char* function, m64p_error ret)
+{
+    if (ret != M64ERR_SUCCESS)
+    {
+        std::string error = function;
+        error += " Failed: ";
+        error += m64p::Core.ErrorMessage(ret);
+        CoreSetError(error);
+    }
+    return ret == M64ERR_SUCCESS;
+}
+
+//
 // Exported Functions
 //
 
@@ -57,4 +116,71 @@ CORE_EXPORT bool CoreVRRecenter(void)
     }
 
     return ret == M64ERR_SUCCESS;
+}
+
+CORE_EXPORT bool CoreHasVRMenu(void)
+{
+    // the stubs of a core built without OpenXR return M64ERR_UNSUPPORTED
+    return CoreHasVR() &&
+            m64p::Core.VRMenuSetCallback != nullptr &&
+            m64p::Core.VRMenuSetOpen != nullptr &&
+            m64p::Core.VRMenuSetPick != nullptr &&
+            m64p::Core.VRMenuShowToast != nullptr &&
+            m64p::Core.VRMenuPulse != nullptr;
+}
+
+CORE_EXPORT bool CoreVRMenuSetCallback(void (*callback)(void* context, const CoreVRMenuFrame& frame), void* context)
+{
+    if (!m64p::Core.IsHooked() || m64p::Core.VRMenuSetCallback == nullptr)
+    {
+        CoreSetError("CoreVRMenuSetCallback Failed: the core has no VR menu");
+        return false;
+    }
+
+    // set while no game runs: a headset frame running meanwhile may
+    // still call the old one
+    m64p_error ret = m64p::Core.VRMenuSetCallback(nullptr, nullptr);
+    l_MenuCallback = callback;
+    l_MenuContext = context;
+    if (ret == M64ERR_SUCCESS && callback != nullptr)
+    {
+        ret = m64p::Core.VRMenuSetCallback(vr_menu_callback, nullptr);
+    }
+    return vr_menu_result("CoreVRMenuSetCallback m64p::Core.VRMenuSetCallback()", ret);
+}
+
+CORE_EXPORT bool CoreVRMenuSetOpen(bool open)
+{
+    if (!m64p::Core.IsHooked() || m64p::Core.VRMenuSetOpen == nullptr)
+    {
+        return false;
+    }
+    return vr_menu_result("CoreVRMenuSetOpen m64p::Core.VRMenuSetOpen()", m64p::Core.VRMenuSetOpen(open ? 1 : 0));
+}
+
+CORE_EXPORT bool CoreVRMenuSetPick(bool armed)
+{
+    if (!m64p::Core.IsHooked() || m64p::Core.VRMenuSetPick == nullptr)
+    {
+        return false;
+    }
+    return vr_menu_result("CoreVRMenuSetPick m64p::Core.VRMenuSetPick()", m64p::Core.VRMenuSetPick(armed ? 1 : 0));
+}
+
+CORE_EXPORT bool CoreVRMenuShowToast(unsigned int ms)
+{
+    if (!m64p::Core.IsHooked() || m64p::Core.VRMenuShowToast == nullptr)
+    {
+        return false;
+    }
+    return vr_menu_result("CoreVRMenuShowToast m64p::Core.VRMenuShowToast()", m64p::Core.VRMenuShowToast(ms));
+}
+
+CORE_EXPORT bool CoreVRMenuPulse(int hand, float amplitude, unsigned int ms)
+{
+    if (!m64p::Core.IsHooked() || m64p::Core.VRMenuPulse == nullptr)
+    {
+        return false;
+    }
+    return vr_menu_result("CoreVRMenuPulse m64p::Core.VRMenuPulse()", m64p::Core.VRMenuPulse(hand, amplitude, ms));
 }

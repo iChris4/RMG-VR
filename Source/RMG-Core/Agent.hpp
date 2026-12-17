@@ -268,7 +268,8 @@ struct CoreAgentHead
 };
 
 // the VR controllers' inputs: [left, right] sticks (-1 to 1),
-// triggers and grips (0 to 1), buttons (1 A, 2 B, 4 menu)
+// triggers and grips (0 to 1), buttons (1 A, 2 B, 4 menu,
+// 8 the left stick's click: opens and closes the VR menu)
 struct CoreAgentHands
 {
     float stick[2][2] = {};
@@ -328,6 +329,51 @@ bool CoreAgentSetEyeCapture(int seconds);
 // can (CoreHasAgentScaledEye), so that little is read back
 bool CoreAgentReadEye(int eye, CoreAgentEyePicture& picture, int maxWidth = 0);
 bool CoreHasAgentScaledEye(void);
+
+// the VR menu (CoreHasVRMenu)
+
+// the VR controllers' aim (the menu's laser pointers) instead of the
+// tracked ones: per hand, a pose from home as the head's, or, with
+// atCanvas, aiming from the pose's position at a point of the open menu's
+// canvas (pixels from the top left)
+struct CoreAgentAim
+{
+    bool valid[2] = {};
+    CoreAgentHead pose[2];
+    bool atCanvas[2] = {};
+    float canvasX[2] = {}, canvasY[2] = {};
+};
+
+// the VR menu as of the last headset frame
+struct CoreAgentVRMenu
+{
+    bool callback = false; // RMG registered its menu
+    bool open = false;
+    unsigned int openSerial = 0;
+    bool toast = false;
+    bool withheld = false; // the VR controllers are kept from the game
+    bool pickArmed = false;
+    int pickHand = -1;
+    unsigned int picks = 0;
+    float pickU = 0.0f, pickV = 0.0f;
+    bool pickInPicture = false;
+    bool tracked[2] = {};
+    bool onPanel[2] = {};
+    float x[2] = {}, y[2] = {};
+    unsigned int presses[2] = {};
+    unsigned int releases[2] = {};
+    float wheel[2] = {};
+    float panelWidth = 0.0f, panelHeight = 0.0f, panelDistance = 0.0f; // metres
+    uint64_t drawn = 0; // panel images drawn in this session
+};
+
+bool CoreHasAgentVRMenu(void);
+// nullptr: the tracked aim
+bool CoreAgentSetVRAim(const CoreAgentAim* aim);
+bool CoreAgentGetVRMenu(CoreAgentVRMenu& menu);
+// the panel's last image (canvas, strips, ring) as RGBA, top-down rows;
+// emulation thread only (from the tick)
+bool CoreAgentReadVRMenu(std::vector<uint8_t>& rgba, int& width, int& height);
 
 // The video plugin's VR element functions (GLideN64's VR/VRAgentApi.h):
 // captures of the draws placed in the headset's pictures, previews that

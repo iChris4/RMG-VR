@@ -82,6 +82,8 @@
 #include <RMG-Core/Core.hpp>
 #include <RMG-Core/Key.hpp>
 
+#include "VR/VRMenu.hpp"
+
 using namespace UserInterface;
 using namespace Utilities;
 
@@ -105,6 +107,9 @@ bool MainWindow::Init(QApplication* app, bool showUI, bool launchROM)
     {
         this->showErrorMessage("CoreApplyPluginSettings() Failed", QString::fromStdString(CoreGetError()));
     }
+
+    // the VR menu in the headset, when the core has it
+    VR::Menu::Get().Register();
 
     this->configureTheme(app);
 
@@ -267,6 +272,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
     this->logDialog.close();
 
+    VR::Menu::Get().Unregister();
     CoreSettingsSave();
     CoreShutdown();
 

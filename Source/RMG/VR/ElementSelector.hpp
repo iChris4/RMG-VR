@@ -17,7 +17,7 @@
 //
 // The video plugin's functions run on the emulation thread: while a user holds the selector, a job
 // at each emulation thread tick (Agent::EmuThread) runs the commands and refreshes the state, which
-// any thread reads as a copy.
+// any thread reads as a copy. The VR menu, drawn on that thread, runs them itself instead.
 
 #include <chrono>
 #include <cstdint>
@@ -82,6 +82,14 @@ class ElementSelector
     // in the eyes). When the last one releases it, the highlight it turned on is turned off.
     bool Acquire();
     void Release();
+    // The VR menu's hold, from the emulation thread, which calls Update itself (no tick job). With
+    // `callPlugin` false (the video plugin is ending the VR session), the last release leaves the
+    // video plugin's picker as it is.
+    void AcquireOnEmuThread();
+    void ReleaseOnEmuThread(bool callPlugin = true);
+    // While the VR menu runs in a VR session it shows the picker's notices
+    // (VRAGENT_PICKER_FRONTEND): the last release leaves that on
+    void SetMenuActive(bool active);
 
     SelectorState GetState() const;
     // nullptr while it is fetched, or when there is none (a frame buffer texture)
@@ -97,6 +105,8 @@ class ElementSelector
     // placement VRAGENT_PLACE_AUTO removes the element's rule
     void SetRule(const vragent_signature& signature, int match, int placement, int depth);
     void SetGameSettings(int backgroundMode, float backgroundScale, float unitsPerMeter);
+    // all of the game's settings (background, world scale, flat mode, camera)
+    void SetGameSettings(const vragent_game_settings& settings);
     // a point of an eye's image (u, v from the top left, 0 to 1); paused, a frame is stepped
     void Pick(int eye, float u, float v);
     // the left eye's next picture; paused, a frame is stepped
@@ -110,13 +120,19 @@ class ElementSelector
     ElementSelector() = default;
     // a command returns false on failure, with CoreGetError's message
     void Post(std::function<bool()> command);
+    // a user more or less, under the lock; RemoveUser gives the picker fields to turn off when it
+    // was the last one (0: none)
+    void AddUser();
+    uint32_t RemoveUser();
     void ScheduleTick(uint64_t generation);
     void Refresh();
 
     mutable std::mutex m_mutex;
     SelectorState m_state;
     std::vector<std::function<bool()>> m_commands;
-    int m_users = 0;
+    int m_users = 0;     // all of them
+    int m_tickUsers = 0; // those that need the tick job
+    bool m_menuActive = false;
     bool m_ticking = false;
     // a tick job of an older generation stops (its queue may have been dropped meanwhile)
     uint64_t m_generation = 0;
