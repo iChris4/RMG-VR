@@ -381,4 +381,36 @@ bool CoreAgentGfxSaveRules(void);
 // drops the session's edits
 bool CoreAgentGfxDiscardRules(void);
 
+// version 4 (GLideN64-VR): the element picker, for RMG's VR Elements
+// window and VR menu. Emulation thread only, as above.
+bool CoreHasAgentGfxPicker(void);
+
+// the last frame's elements, in drawing order
+bool CoreAgentGfxGetElements(std::vector<vragent_element>& elements);
+
+// the picker's state and the last notice
+bool CoreAgentGfxGetPicker(vragent_picker& picker);
+
+// changes the parts `fields` names (VRAGENT_SET_*)
+bool CoreAgentGfxSetPicker(const vragent_picker& picker, uint32_t fields);
+
+// the user's rule change, written to the rules file at once
+// (VRAGENT_PLACE_AUTO removes the rule)
+bool CoreAgentGfxSetUserRule(const vragent_signature& signature, int match, int placement, int depth);
+
+bool CoreAgentGfxGetGameSettings(vragent_game_settings& settings);
+
+// the background mode and scale, the units per metre
+bool CoreAgentGfxSetGameSettings(const vragent_game_settings& settings);
+
+// a cached texture scaled to fit maxSize: RGBA rows top to bottom
+bool CoreAgentGfxGetTexture(uint64_t texture, uint32_t maxSize, vragent_texture& info, std::vector<uint8_t>& rgba);
+
+// picks at (u, v) of an eye's image (0 left, 1 right) in the next immersive
+// picture; returns its id, -1 on failure
+int CoreAgentGfxPick(int eye, float u, float v);
+
+// the last pick and its draws, top first
+bool CoreAgentGfxGetPick(vragent_pick& pick, std::vector<vragent_pick_draw>& draws);
+
 #endif // CORE_AGENT_HPP

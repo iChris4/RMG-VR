@@ -956,3 +956,109 @@ CORE_EXPORT bool CoreAgentGfxDiscardRules(void)
     GET_GFX_FUNCTION(VRAgent_DiscardRules, discardRules);
     return gfx_result("CoreAgentGfxDiscardRules", discardRules());
 }
+
+CORE_EXPORT bool CoreHasAgentGfxPicker(void)
+{
+    ptr_VRAgent_GetVersion getVersion = get_gfx_function<ptr_VRAgent_GetVersion>("VRAgent_GetVersion");
+    return getVersion != nullptr && getVersion() >= 4 &&
+           get_gfx_function<ptr_VRAgent_GetElements>("VRAgent_GetElements") != nullptr &&
+           get_gfx_function<ptr_VRAgent_GetPick>("VRAgent_GetPick") != nullptr;
+}
+
+CORE_EXPORT bool CoreAgentGfxGetElements(std::vector<vragent_element>& elements)
+{
+    GET_GFX_FUNCTION(VRAgent_GetElements, getElements);
+    const int total = getElements(nullptr, 0);
+    if (!gfx_result("CoreAgentGfxGetElements", total))
+    {
+        elements.clear();
+        return false;
+    }
+    // the same thread: the list does not change between the calls
+    elements.resize(static_cast<size_t>(total));
+    const int copied = total > 0 ? getElements(elements.data(), static_cast<uint32_t>(total)) : 0;
+    elements.resize(static_cast<size_t>(std::clamp(copied, 0, total)));
+    return true;
+}
+
+CORE_EXPORT bool CoreAgentGfxGetPicker(vragent_picker& picker)
+{
+    GET_GFX_FUNCTION(VRAgent_GetPicker, getPicker);
+    picker = {};
+    picker.size = sizeof(picker);
+    return gfx_result("CoreAgentGfxGetPicker", getPicker(&picker));
+}
+
+CORE_EXPORT bool CoreAgentGfxSetPicker(const vragent_picker& picker, uint32_t fields)
+{
+    GET_GFX_FUNCTION(VRAgent_SetPicker, setPicker);
+    vragent_picker copy = picker;
+    copy.size = sizeof(copy);
+    return gfx_result("CoreAgentGfxSetPicker", setPicker(&copy, fields));
+}
+
+CORE_EXPORT bool CoreAgentGfxSetUserRule(const vragent_signature& signature, int match, int placement, int depth)
+{
+    GET_GFX_FUNCTION(VRAgent_SetUserRule, setUserRule);
+    return gfx_result("CoreAgentGfxSetUserRule", setUserRule(&signature, match, placement, depth));
+}
+
+CORE_EXPORT bool CoreAgentGfxGetGameSettings(vragent_game_settings& settings)
+{
+    GET_GFX_FUNCTION(VRAgent_GetGameSettings, getGameSettings);
+    settings = {};
+    settings.size = sizeof(settings);
+    return gfx_result("CoreAgentGfxGetGameSettings", getGameSettings(&settings));
+}
+
+CORE_EXPORT bool CoreAgentGfxSetGameSettings(const vragent_game_settings& settings)
+{
+    GET_GFX_FUNCTION(VRAgent_SetGameSettings, setGameSettings);
+    vragent_game_settings copy = settings;
+    copy.size = sizeof(copy);
+    return gfx_result("CoreAgentGfxSetGameSettings", setGameSettings(&copy));
+}
+
+CORE_EXPORT bool CoreAgentGfxGetTexture(uint64_t texture, uint32_t maxSize, vragent_texture& info, std::vector<uint8_t>& rgba)
+{
+    GET_GFX_FUNCTION(VRAgent_GetTexture, getTexture);
+    info = {};
+    info.size = sizeof(info);
+    rgba.assign(static_cast<size_t>(maxSize) * maxSize * 4, 0);
+    if (!gfx_result("CoreAgentGfxGetTexture",
+                    getTexture(texture, maxSize, &info, rgba.data(), static_cast<uint32_t>(rgba.size()))))
+    {
+        rgba.clear();
+        return false;
+    }
+    rgba.resize(static_cast<size_t>(info.width) * info.height * 4);
+    return true;
+}
+
+CORE_EXPORT int CoreAgentGfxPick(int eye, float u, float v)
+{
+    ptr_VRAgent_Pick pick = get_gfx_function<ptr_VRAgent_Pick>("VRAgent_Pick");
+    if (pick == nullptr)
+    {
+        CoreSetError("CoreAgentGfxPick Failed: the video plugin has no VR picker functions");
+        return -1;
+    }
+    const int ret = pick(eye, u, v);
+    return gfx_result("CoreAgentGfxPick", ret) ? ret : -1;
+}
+
+CORE_EXPORT bool CoreAgentGfxGetPick(vragent_pick& pick, std::vector<vragent_pick_draw>& draws)
+{
+    GET_GFX_FUNCTION(VRAgent_GetPick, getPick);
+    pick = {};
+    pick.size = sizeof(pick);
+    if (!gfx_result("CoreAgentGfxGetPick", getPick(&pick, nullptr, 0)))
+    {
+        draws.clear();
+        return false;
+    }
+    draws.resize(pick.found);
+    const int copied = pick.found > 0 ? getPick(&pick, draws.data(), pick.found) : 0;
+    draws.resize(static_cast<size_t>(std::clamp(copied, 0, static_cast<int>(pick.found))));
+    return true;
+}

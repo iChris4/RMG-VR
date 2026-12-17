@@ -94,6 +94,7 @@
     <addaction name="action_System_Screenshot"/>
     <addaction name="action_System_VRRecenter"/>
     <addaction name="action_System_IssueReport"/>
+    <addaction name="action_System_VRElements"/>
     <addaction name="separator"/>
     <addaction name="action_System_LimitFPS"/>
     <addaction name="menuSpeedFactor"/>
@@ -285,6 +286,17 @@
    </property>
    <property name="toolTip">
     <string>Capture the frame where something looks wrong, pin the spot and describe it; follow the saved reports</string>
+   </property>
+  </action>
+  <action name="action_System_VRElements">
+   <property name="icon">
+    <iconset theme="vr-headset-line"/>
+   </property>
+   <property name="text">
+    <string>VR &amp;Elements...</string>
+   </property>
+   <property name="toolTip">
+    <string>The game's elements in the headset: pick the sky or the HUD, choose where each one goes, and set the game's background</string>
    </property>
   </action>
   <action name="action_System_LimitFPS">
