@@ -13,8 +13,11 @@
 #include <stdint.h>
 
 /* 2: VRAgent_CaptureEx (the draw map), VRAgent_GetDrawMap, VRAgent_Notice
- * 3: rules on the depth compare (vragent_rule.depth, VRAgent_SetRuleEx) */
-#define VRAGENT_VERSION 3
+ * 3: rules on the depth compare (vragent_rule.depth, VRAgent_SetRuleEx)
+ * 4: the element picker for a frontend's windows and menus: the last frame's
+ *    elements, the picker's state, the user's rules, the game's settings,
+ *    texture thumbnails and point picks */
+#define VRAGENT_VERSION 4
 
 /* vr::ElementKind */
 enum {
@@ -205,5 +208,160 @@ typedef int (*ptr_VRAgent_Notice)(const char *text, uint32_t milliseconds);
  * don't (Rayman 2's dialogue letters share their combiner with its water,
  * which compares depth). */
 typedef int (*ptr_VRAgent_SetRuleEx)(const vragent_signature *signature, int match, int placement, int depth);
+
+/* Version 4: the element picker (VRElements.h) for a frontend's window or VR
+ * menu. The numpad keys work on the same state. */
+
+/* An element of the last frame: the draws of one signature (left eye walk) */
+typedef struct {
+	vragent_signature signature;
+	uint32_t draws;
+	int32_t automatic;           /* VRAGENT_PLACE_*: its first draw's */
+	float bounds[4];             /* all its draws, N64 pixels: x0, y0, x1, y1 */
+	int32_t depth_compare;       /* its first draw compares depth */
+	int32_t rule;                /* the placement of the rule its first draw matches; AUTO without */
+	int32_t rule_match;          /* that rule's VRAGENT_MATCH_*; -1 without rule */
+	int32_t rule_depth;          /* its VRAGENT_DEPTH_* */
+	int32_t rule_exact;          /* the rule is for exactly this signature (else a broader one matches it) */
+	int32_t rule_session;        /* the rule is an unsaved agent edit */
+	uint32_t tex_width, tex_height;  /* its first draw's texture; 0 without */
+	uint32_t tex_format, tex_bits;   /* G_IM_FMT_*, G_IM_SIZ_* */
+	int32_t tex_frame_buffer;    /* the texture is a frame buffer drawn by the game */
+	uint32_t tex_address;
+} vragent_element;
+
+/* vragent_picker.highlight: how the picked element shows while the picker is on */
+enum {
+	VRAGENT_HIGHLIGHT_BLINK = 0, /* hidden 0.2 s every 0.6 s */
+	VRAGENT_HIGHLIGHT_HIDE,      /* hidden */
+	VRAGENT_HIGHLIGHT_ONLY,      /* everything else hidden */
+	VRAGENT_HIGHLIGHT_NONE
+};
+
+/* vragent_picker.flags */
+#define VRAGENT_PICKER_ON         1u  /* the picked element is highlighted */
+#define VRAGENT_PICKER_SELECTION  2u  /* an element is picked (selected) */
+#define VRAGENT_PICKER_ALL        4u  /* the keys step through 3D elements too */
+#define VRAGENT_PICKER_FRONTEND   8u  /* the frontend shows the picker and the notices: no text
+                                       * in the eyes, and the picker key asks it to open its menu */
+
+/* VRAgent_SetPicker: what to change */
+#define VRAGENT_SET_ON            1u
+#define VRAGENT_SET_SELECTION     2u  /* the selection, or none without VRAGENT_PICKER_SELECTION */
+#define VRAGENT_SET_ALL           4u
+#define VRAGENT_SET_FRONTEND      8u
+#define VRAGENT_SET_MATCH        16u
+#define VRAGENT_SET_HIGHLIGHT    32u
+
+typedef struct {
+	uint32_t size;               /* sizeof(vragent_picker), set by the caller */
+	uint32_t flags;              /* VRAGENT_PICKER_* */
+	vragent_signature selected;
+	int32_t match;               /* VRAGENT_MATCH_* for a new rule */
+	int32_t highlight;           /* VRAGENT_HIGHLIGHT_* */
+	uint32_t list_frame;         /* the game frame of VRAgent_GetElements' list */
+	uint32_t open_requests;      /* times the picker key asked the frontend to open its picker */
+	uint32_t notice_serial;      /* changes with each notice */
+	uint32_t notice_ms;          /* how long the last one should show */
+	char notice[160];            /* the last notice: VRAgent_Notice, or a key's setting change */
+} vragent_picker;
+
+/* vragent_game_settings.background_mode: vr::BackgroundMode */
+enum {
+	VRAGENT_BACKGROUND_BLACK = 0,
+	VRAGENT_BACKGROUND_FILL,
+	VRAGENT_BACKGROUND_SCALE,
+	VRAGENT_BACKGROUND_STRETCH,
+	VRAGENT_BACKGROUND_SPHERE,
+	VRAGENT_BACKGROUND_TILE
+};
+
+/* vragent_game_settings.stored */
+enum {
+	VRAGENT_STORED_NOWHERE = 0,  /* for the session only */
+	VRAGENT_STORED_CONFIG,       /* the frontend's section for the game in the core config */
+	VRAGENT_STORED_TEST_FILE     /* the [Game] section of the rules file (M64P_VR_RULES_DIR) */
+};
+
+/* The game's VR settings */
+typedef struct {
+	uint32_t size;               /* sizeof(vragent_game_settings), set by the caller */
+	int32_t background_mode;     /* VRAGENT_BACKGROUND_* */
+	float background_scale;      /* 1 to 8 */
+	float units_per_meter;       /* 0: the [VR] setting */
+	float configured_units_per_meter;  /* the [VR] setting (read only) */
+	int32_t flat_mode;           /* -1 the [VR] setting; 0 immersive in 3D scenes, 1 the screen, 2 immersive */
+	int32_t have_camera_height;  /* else the [VR] setting */
+	float camera_height;         /* metres, -10 to 10 */
+	int32_t have_camera_forward;
+	float camera_forward;
+	int32_t stored;              /* VRAGENT_STORED_* (read only) */
+} vragent_game_settings;
+
+/* A texture's thumbnail (VRAgent_GetTexture) */
+typedef struct {
+	uint32_t size;               /* sizeof(vragent_texture), set by the caller */
+	uint32_t width, height;      /* the thumbnail's, at most the max asked for */
+	uint32_t texture_width, texture_height;  /* the texture's */
+} vragent_texture;
+
+/* vragent_pick.state */
+enum {
+	VRAGENT_PICK_NONE = 0,
+	VRAGENT_PICK_WAITING,        /* for the next immersive picture, or drawing it */
+	VRAGENT_PICK_DONE,           /* the picture was presented */
+	VRAGENT_PICK_NO_PICTURE      /* frames went by without an immersive picture */
+};
+
+/* A point pick: every draw that changed the colour at a point of an eye's
+ * picture, top first */
+typedef struct {
+	uint32_t size;               /* sizeof(vragent_pick), set by the caller */
+	int32_t state;               /* VRAGENT_PICK_* */
+	uint32_t id;
+	int32_t eye;
+	float u, v;                  /* the point, 0 to 1 over the eye image, v down */
+	float x, y;                  /* in N64 pixels of the picture */
+	uint32_t draws;              /* draws into the picture in that eye's walk */
+	uint32_t found;              /* draws that changed the point */
+	uint32_t microseconds;       /* the blits and the readback */
+} vragent_pick;
+
+typedef struct {
+	vragent_signature signature;
+	uint32_t index;              /* its place among the picture's draws in that walk */
+	int32_t automatic;           /* VRAGENT_PLACE_* */
+	int32_t placement;           /* as drawn: the rule's, else the automatic one */
+	int32_t depth_compare;
+	float bounds[4];             /* N64 pixels: x0, y0, x1, y1 */
+	int32_t warped;              /* its colour reached the point through the background's warp
+	                                (a background drawn back at infinity) */
+} vragent_pick_draw;
+
+/* The last frame's elements, in drawing order; up to `max` copied. Returns how many there are. */
+typedef int (*ptr_VRAgent_GetElements)(vragent_element *elements, uint32_t max);
+/* The picker's state, and the last notice */
+typedef int (*ptr_VRAgent_GetPicker)(vragent_picker *picker);
+/* Changes the parts of the picker's state `fields` names (VRAGENT_SET_*) */
+typedef int (*ptr_VRAgent_SetPicker)(const vragent_picker *picker, uint32_t fields);
+/* The user's rule change, as with the picker keys: written to the rules file at once; the agent's
+ * unsaved edits are dropped. VRAGENT_PLACE_AUTO removes the signature's rule. */
+typedef int (*ptr_VRAgent_SetUserRule)(const vragent_signature *signature, int match, int placement, int depth);
+typedef int (*ptr_VRAgent_GetGameSettings)(vragent_game_settings *settings);
+/* Sets the background mode, background scale and units per metre: applied at once and stored where
+ * the game's settings are (vragent_game_settings.stored). The flat mode and the camera are the
+ * frontend's to set in its game settings (keys VR_Mode, VR_CameraHeight, VR_CameraForward), read
+ * again every second. */
+typedef int (*ptr_VRAgent_SetGameSettings)(const vragent_game_settings *settings);
+/* A texture of the cache by its key (vragent_signature.texture), scaled to fit max_size x max_size,
+ * as RGBA bytes, rows top to bottom, into `rgba` (`bytes` long). Frame buffer textures and textures
+ * no longer cached: VRAGENT_ERROR_STATE. */
+typedef int (*ptr_VRAgent_GetTexture)(uint64_t texture, uint32_t max_size, vragent_texture *info, uint8_t *rgba,
+	uint32_t bytes);
+/* Picks at (u, v) of an eye's image (0 left, 1 right) in the next immersive picture. Returns its
+ * id; a new pick replaces the last. */
+typedef int (*ptr_VRAgent_Pick)(int eye, float u, float v);
+/* The last pick, and up to `max` of its draws, top first. Returns the number copied. */
+typedef int (*ptr_VRAgent_GetPick)(vragent_pick *pick, vragent_pick_draw *draws, uint32_t max);
 
 #endif /* VR_AGENT_API_H */

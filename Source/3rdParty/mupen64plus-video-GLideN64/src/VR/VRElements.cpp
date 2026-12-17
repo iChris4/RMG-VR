@@ -283,6 +283,7 @@ void Elements::startGame(const char * _romName)
 	m_nextGameSync = 0;
 	m_notice.clear();
 	m_noticeUntil = 0;
+	m_listFrame = 0;
 	_load();
 	_loadGame();
 	LOG(LOG_MINIMAL, "VR: %u element rules for %s; background %s x%.2f, %s units/m, %s (game settings in %s)",
@@ -513,6 +514,8 @@ void Elements::_notice(const char * _format, ...)
 	va_end(args);
 	m_notice = text;
 	m_noticeUntil = _milliseconds() + 3000;
+	m_noticeDuration = 3000;
+	++m_noticeSerial;
 	LOG(LOG_MINIMAL, "%s", text);   // the notices start with "VR"
 }
 
@@ -520,10 +523,14 @@ void Elements::notice(const std::string & _text, u32 _duration)
 {
 	m_notice = _text.substr(0, 159);
 	m_noticeUntil = _milliseconds() + _duration;
+	m_noticeDuration = _duration;
+	++m_noticeSerial;
 }
 
 bool Elements::overlayOn() const
 {
+	if (m_frontend)
+		return false;   // the frontend shows them
 	return m_picker || (!m_notice.empty() && _milliseconds() < m_noticeUntil);
 }
 
@@ -627,6 +634,15 @@ Placement Elements::draw(ElementKind _kind, bool _after3D, bool _leftEye, Placem
 			entry->depthCompare = depthCompare;
 			entry->bounds[0] = entry->bounds[1] = 1e9f;
 			entry->bounds[2] = entry->bounds[3] = -1e9f;
+			const CachedTexture * texture = tile >= 0 ? textureCache().current[tile] : nullptr;
+			if (texture != nullptr) {
+				entry->texWidth = texture->width;
+				entry->texHeight = texture->height;
+				entry->texFormat = texture->format;
+				entry->texBits = texture->size;
+				entry->texAddress = texture->address;
+				entry->texFrameBuffer = texture->frameBufferTexture != CachedTexture::fbNone;
+			}
 		}
 		if (entry != nullptr) {
 			++entry->draws;
@@ -641,28 +657,42 @@ Placement Elements::draw(ElementKind _kind, bool _after3D, bool _leftEye, Placem
 
 	const Rule * rule = _rule(signature, depthCompare);
 	Placement result = rule != nullptr ? rule->placement : Placement::Auto;
-	const bool previewed = Agent::get().previewHides(signature);
+	Agent & agent = Agent::get();
+	const bool previewed = agent.previewHides(signature);
 	if (previewed)
 		result = Placement::Hidden;
-	Agent & agent = Agent::get();
 	if (_leftEye && agent.recording())
 		_record(signature, tile, _automatic, rule, previewed, result, _bounds, _vertices);
 
-	// The picked element blinks, with all the draws its rule would match
-	if (m_picker && m_haveSelection && m_blinkOff) {
-		const Rule * picked = nullptr;
-		for (const Rule & r : m_rules) {
-			if (r.signature == m_selected) {
-				picked = &r;
-				break;
-			}
-		}
-		if (picked != nullptr ? picked->matches(signature, depthCompare) : m_selected.matches(signature, m_match))
-			result = Placement::Hidden;
-	}
+	// The picked element as highlighted, with all the draws its rule would
+	// match; not in a pick's picture, which must see the draws as they are
+	if (!agent.picking() && _highlightHides(signature, depthCompare))
+		result = Placement::Hidden;
 	if (agent.recording())
 		agent.noteDraw(_leftEye, result != Placement::Hidden);
+	if (agent.picking())
+		agent.pickDraw(_leftEye, signature, _automatic, result == Placement::Auto ? _automatic : result, depthCompare,
+			_bounds);
 	return result;
+}
+
+bool Elements::_highlightHides(const Signature & _draw, bool _depthCompare) const
+{
+	if (!m_picker || !m_haveSelection || m_highlight == VRAGENT_HIGHLIGHT_NONE)
+		return false;
+	const Rule * picked = nullptr;
+	for (const Rule & r : m_rules) {
+		if (r.signature == m_selected) {
+			picked = &r;
+			break;
+		}
+	}
+	const bool selected = picked != nullptr ? picked->matches(_draw, _depthCompare) : m_selected.matches(_draw, m_match);
+	switch (m_highlight) {
+	case VRAGENT_HIGHLIGHT_HIDE: return selected;
+	case VRAGENT_HIGHLIGHT_ONLY: return !selected;
+	default: return selected && m_blinkOff;
+	}
 }
 
 void Elements::_record(const Signature & _signature, int _tile, Placement _automatic, const Rule * _rule, bool _previewed,
@@ -714,6 +744,7 @@ void Elements::endFrame()
 	if (!m_frame.empty()) {
 		m_last.swap(m_frame);
 		m_frame.clear();
+		m_listFrame = m_frames;
 	}
 	// Both eyes of a frame blink together: 0.4 s shown, 0.2 s hidden
 	m_blinkOff = _milliseconds() % 600 >= 400;
@@ -943,6 +974,160 @@ void Elements::agentDiscard()
 	m_rules = m_fileRules;
 }
 
+// ------------------------------------------------------ frontend's picker
+
+namespace {
+vragent_signature _toAgent(const Signature & _signature)
+{
+	vragent_signature signature{};
+	signature.kind = static_cast<int32_t>(_signature.kind);
+	signature.after_3d = _signature.after3D ? 1 : 0;
+	signature.texture = _signature.texture;
+	signature.combiner = _signature.combiner;
+	return signature;
+}
+}
+
+void Elements::agentElements(std::vector<vragent_element> & _elements) const
+{
+	_elements.clear();
+	_elements.reserve(m_last.size());
+	for (const Entry & entry : m_last) {
+		vragent_element element{};
+		element.signature = _toAgent(entry.signature);
+		element.draws = entry.draws;
+		element.automatic = static_cast<int32_t>(entry.automatic);
+		for (u32 i = 0; i < 4; ++i)
+			element.bounds[i] = entry.bounds[i];
+		element.depth_compare = entry.depthCompare ? 1 : 0;
+		const Rule * rule = _rule(entry.signature, entry.depthCompare);
+		element.rule = rule != nullptr ? static_cast<int32_t>(rule->placement) : VRAGENT_PLACE_AUTO;
+		element.rule_match = rule != nullptr ? static_cast<int32_t>(rule->match) : -1;
+		element.rule_depth = rule != nullptr ? static_cast<int32_t>(rule->depth) : VRAGENT_DEPTH_ANY;
+		element.rule_exact = rule != nullptr && rule->signature == entry.signature ? 1 : 0;
+		element.rule_session = rule != nullptr && rule->edited ? 1 : 0;
+		element.tex_width = entry.texWidth;
+		element.tex_height = entry.texHeight;
+		element.tex_format = entry.texFormat;
+		element.tex_bits = entry.texBits;
+		element.tex_frame_buffer = entry.texFrameBuffer ? 1 : 0;
+		element.tex_address = entry.texAddress;
+		_elements.push_back(element);
+	}
+}
+
+void Elements::agentPicker(vragent_picker & _picker) const
+{
+	_picker.flags = (m_picker ? VRAGENT_PICKER_ON : 0u) | (m_haveSelection ? VRAGENT_PICKER_SELECTION : 0u) |
+		(m_all ? VRAGENT_PICKER_ALL : 0u) | (m_frontend ? VRAGENT_PICKER_FRONTEND : 0u);
+	if (m_haveSelection)
+		_picker.selected = _toAgent(m_selected);
+	_picker.match = static_cast<int32_t>(m_match);
+	_picker.highlight = m_highlight;
+	_picker.list_frame = m_listFrame;
+	_picker.open_requests = m_openRequests;
+	_picker.notice_serial = m_noticeSerial;
+	_picker.notice_ms = m_noticeDuration;
+	const size_t length = std::min(m_notice.size(), sizeof(_picker.notice) - 1);
+	std::memcpy(_picker.notice, m_notice.data(), length);
+	_picker.notice[length] = 0;
+}
+
+void Elements::agentSetPicker(const vragent_picker & _picker, u32 _fields, const Signature & _selected)
+{
+	if ((_fields & VRAGENT_SET_FRONTEND) != 0) {
+		const bool frontend = (_picker.flags & VRAGENT_PICKER_FRONTEND) != 0;
+		if (frontend != m_frontend)
+			LOG(LOG_MINIMAL, "VR: the frontend %s the element picker and the notices", frontend ? "shows" : "no longer shows");
+		m_frontend = frontend;
+	}
+	if ((_fields & VRAGENT_SET_ALL) != 0)
+		m_all = (_picker.flags & VRAGENT_PICKER_ALL) != 0;
+	if ((_fields & VRAGENT_SET_HIGHLIGHT) != 0)
+		m_highlight = _picker.highlight;
+	if ((_fields & VRAGENT_SET_SELECTION) != 0) {
+		m_haveSelection = (_picker.flags & VRAGENT_PICKER_SELECTION) != 0;
+		if (m_haveSelection) {
+			m_selected = _selected;
+			if (const Rule * rule = _exactRule(m_selected))
+				m_match = rule->match;
+		}
+	}
+	if ((_fields & VRAGENT_SET_MATCH) != 0)
+		m_match = static_cast<Match>(_picker.match);
+	if ((_fields & VRAGENT_SET_ON) != 0) {
+		const bool on = (_picker.flags & VRAGENT_PICKER_ON) != 0;
+		if (on != m_picker)
+			LOG(LOG_MINIMAL, "VR: element picker %s (frontend)", on ? "on" : "off");
+		m_picker = on;
+	}
+}
+
+int Elements::userSetRule(const Signature & _signature, Match _match, Placement _placement, DepthFilter _depth)
+{
+	if (_path().empty())
+		return VRAGENT_ERROR_STATE;
+	_dropEdits();
+	if (_placement == Placement::Auto) {
+		m_rules.erase(std::remove_if(m_rules.begin(), m_rules.end(),
+			[&_signature](const Rule & _rule) { return _rule.signature == _signature; }), m_rules.end());
+	} else {
+		Rule * rule = _exactRule(_signature);
+		if (rule == nullptr) {
+			Rule added;
+			added.signature = _signature;
+			m_rules.push_back(added);
+			rule = &m_rules.back();
+		}
+		rule->match = _match;
+		rule->placement = _placement;
+		rule->depth = _depth;
+		rule->edited = false;
+	}
+	_sortRules();
+	if (!_save(m_rules)) {
+		m_rules = m_fileRules;
+		return VRAGENT_ERROR_IO;
+	}
+	_savedByPicker();
+	if (m_haveSelection && m_selected == _signature)
+		m_match = _match;
+	LOG(LOG_MINIMAL, "VR: element rule %s %s %016" PRIX64 " %016" PRIX64 ": %s on %s%s (the user's, saved)",
+		_kindName(_signature.kind), _signature.after3D ? "after3D" : "before3D", _signature.texture, _signature.combiner,
+		_placementName(_placement), _matchName(_match), _depthText(_depth));
+	return 0;
+}
+
+void Elements::gameSettings(vragent_game_settings & _settings) const
+{
+	_settings.background_mode = static_cast<int32_t>(m_backgroundMode);
+	_settings.background_scale = m_backgroundScale;
+	_settings.units_per_meter = m_unitsPerMeter;
+	_settings.configured_units_per_meter = m_configuredUnitsPerMeter;
+	_settings.flat_mode = m_flatMode;
+	_settings.have_camera_height = m_haveCameraHeight ? 1 : 0;
+	_settings.camera_height = m_cameraHeight;
+	_settings.have_camera_forward = m_haveCameraForward ? 1 : 0;
+	_settings.camera_forward = m_cameraForward;
+	_settings.stored = m_testFile ? VRAGENT_STORED_TEST_FILE
+		: (m_gameSection.empty() ? VRAGENT_STORED_NOWHERE : VRAGENT_STORED_CONFIG);
+}
+
+void Elements::setGameSettings(const vragent_game_settings & _settings)
+{
+	const BackgroundMode mode = static_cast<BackgroundMode>(_settings.background_mode);
+	const f32 scale = std::max(1.0f, std::min(_settings.background_scale, 8.0f));
+	const f32 unitsPerMeter = _settings.units_per_meter > 0.0f ? std::min(_settings.units_per_meter, 100000.0f) : 0.0f;
+	if (mode == m_backgroundMode && scale == m_backgroundScale && unitsPerMeter == m_unitsPerMeter)
+		return;
+	m_backgroundMode = mode;
+	m_backgroundScale = scale;
+	m_unitsPerMeter = unitsPerMeter;
+	_saveGame();
+	LOG(LOG_MINIMAL, "VR: game settings from the frontend: background %s x%.2f, %s units/m", _backgroundName(m_backgroundMode),
+		m_backgroundScale, m_unitsPerMeter > 0.0f ? std::to_string(m_unitsPerMeter).c_str() : "default");
+}
+
 void Elements::pollKeys()
 {
 	bool down[static_cast<int>(Key::Count)] = {};
@@ -986,6 +1171,9 @@ void Elements::pollKeys()
 			m_picker = !m_picker;
 			if (m_picker && !m_haveSelection)
 				_select(1);
+			// the frontend's menu opens (or closes) with it
+			if (m_frontend)
+				++m_openRequests;
 			LOG(LOG_MINIMAL, "VR: element picker %s", m_picker ? "on" : "off");
 			if (m_picker)
 				_logList();
