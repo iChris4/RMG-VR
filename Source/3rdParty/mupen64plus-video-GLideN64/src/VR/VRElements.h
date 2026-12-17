@@ -36,6 +36,13 @@
 // The frontend's agent (VRAgentApi.h) edits rules in a session: its edits
 // apply at once over the file's rules and are written only when it saves. A
 // change made with the picker drops them (the user's change wins).
+//
+// A frontend's window or VR menu works on the picker's state through the same
+// API (version 4): the list of the last frame's elements, the selection and how
+// it is highlighted, the user's rule changes (saved at once, as with the keys)
+// and the game's settings. When the frontend shows the picker itself
+// (VRAGENT_PICKER_FRONTEND), no text is drawn in the eyes: the picker key asks
+// the frontend to open its menu, and notices are handed to it.
 
 #include <string>
 #include <vector>
@@ -141,6 +148,16 @@ public:
 	// picker's for _duration milliseconds
 	void notice(const std::string & _text, u32 _duration);
 
+	// The frontend's picker (VRAgentApi.h version 4)
+	void agentElements(std::vector<vragent_element> & _elements) const;
+	void agentPicker(vragent_picker & _picker) const;
+	// _selected: the picker's selected signature, checked (with VRAGENT_SET_SELECTION and a selection)
+	void agentSetPicker(const vragent_picker & _picker, u32 _fields, const Signature & _selected);
+	// 0, VRAGENT_ERROR_STATE (no rules file) or VRAGENT_ERROR_IO
+	int userSetRule(const Signature & _signature, Match _match, Placement _placement, DepthFilter _depth);
+	void gameSettings(vragent_game_settings & _settings) const;
+	void setGameSettings(const vragent_game_settings & _settings);
+
 	// The agent's side (VRAgentApi.h)
 	bool gameStarted() const { return !m_romName.empty(); }
 	const std::string & romName() const { return m_romName; }
@@ -177,7 +194,13 @@ private:
 		Placement automatic = Placement::Auto;
 		f32 bounds[4] = {};
 		bool depthCompare = false;   // its first draw's
+		// its first draw's texture
+		u32 texWidth = 0, texHeight = 0, texFormat = 0, texBits = 0, texAddress = 0;
+		bool texFrameBuffer = false;
 	};
+
+	// The picked element as highlighted (VRAGENT_HIGHLIGHT_*): whether this draw is hidden for it
+	bool _highlightHides(const Signature & _draw, bool _depthCompare) const;
 
 	// _tile: the tile whose texture is in the signature, -1 none
 	Signature _signature(ElementKind _kind, bool _after3D, int * _tile = nullptr) const;
@@ -228,6 +251,12 @@ private:
 	u64 m_nextGameSync = 0;            // milliseconds
 	std::string m_notice;
 	u64 m_noticeUntil = 0;
+	u32 m_noticeSerial = 0;
+	u32 m_noticeDuration = 0;
+	bool m_frontend = false;           // the frontend shows the picker and the notices
+	u32 m_openRequests = 0;            // picker key presses while it does
+	int m_highlight = VRAGENT_HIGHLIGHT_BLINK;
+	u32 m_listFrame = 0;               // m_frames when m_last was filled
 
 	// Elements of the frame being drawn, and of the last one
 	std::vector<Entry> m_frame;

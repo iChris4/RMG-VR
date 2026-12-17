@@ -826,6 +826,12 @@ CachedTexture * TextureCache::_addTexture(u64 _crc64)
 	return &(*new_iter);
 }
 
+const CachedTexture * TextureCache::findTexture(u64 _crc) const
+{
+	const auto location = m_lruTextureLocations.find(_crc);
+	return location != m_lruTextureLocations.end() ? &*location->second : nullptr;
+}
+
 void TextureCache::removeFrameBufferTexture(CachedTexture * _pTexture)
 {
 	if (_pTexture == nullptr)

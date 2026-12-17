@@ -13,6 +13,12 @@
 // small target the size of the map and read back; the cells that changed
 // belong to that draw. The left walk's draws are the recorded ones; the right
 // walk draws the same ones in the same order.
+//
+// The point pick (VRAgent_Pick, for a frontend's picker) tells every draw that
+// changed the colour at one point of an eye's picture, top first, cheaply:
+// after each draw into the picture in that eye's walk, the frame buffer's pixel
+// at the point is blitted into the next pixel of a small history texture, on
+// the GPU; the history is read back once, when the picture is shown.
 
 #include <atomic>
 #include <chrono>
@@ -68,17 +74,41 @@ public:
 	// A line for the picker's overlay (VRAgent_Notice): Elements shows it.
 	void notice(const char * _text, u32 _milliseconds);
 
+	// The point pick. In the pick's picture, draws are not highlighted.
+	bool picking() const { return m_pickState == PickState::Recording; }
+	// Elements::draw: a draw into an immersive picture in the current walk; _placement as drawn
+	// (Hidden: not drawn)
+	void pickDraw(bool _leftEye, const Signature & _signature, Placement _automatic, Placement _placement,
+		bool _depthCompare, const f32 _bounds[4]);
+
 	// The exports
 	int capture(u32 _frames, u32 _flags);
 	int draws(u32 _first, vragent_draw * _out, u32 _count) const;
 	int drawMap(int _eye, vragent_draw_map * _map, u16 * _cells, u32 _count) const;
 	int setPreview(int _mode, const vragent_matcher * _matchers, u32 _count);
 	void info(vragent_info & _info) const;
+	int pick(int _eye, f32 _u, f32 _v);
+	int pickResult(vragent_pick & _pick, vragent_pick_draw * _draws, u32 _max) const;
+	int texture(u64 _key, u32 _maxSize, vragent_texture & _info, u8 * _rgba, u32 _bytes);
 
 private:
 	Agent() = default;
 
 	enum class State { None = 0, Waiting, Recording, Done };
+	enum class PickState { None = 0, Waiting, Recording, Done, NoPicture };
+
+	// A pixel of the pick's history: the point's colour after draw `draw` (-1: before the first)
+	struct PickSlot
+	{
+		s32 draw;
+		bool warped;   // the background's warp, crediting the draw it took the colour from
+	};
+	bool _pickTarget();
+	// Blits the point of the current frame buffer into the next slot
+	void _pickSample(s32 _draw, bool _warped);
+	void _finishPick(PickState _state);
+	void _readPick();
+	bool _thumbTarget();
 
 	struct EyeMap
 	{
@@ -134,6 +164,34 @@ private:
 	std::atomic<int> m_previewMode{0};
 	mutable std::mutex m_previewMutex;
 	std::vector<vragent_matcher> m_preview;
+
+	// The point pick
+	static constexpr u32 PickColumns = 256;
+	static constexpr u32 PickRows = 64;
+	PickState m_pickState = PickState::None;
+	u32 m_pickId = 0;
+	int m_pickEye = 0;
+	f32 m_pickU = 0.0f, m_pickV = 0.0f;
+	u32 m_pickAddress = 0;      // the picture; 0 until its first draw
+	u32 m_pickWidth = 0, m_pickHeight = 0;
+	u32 m_pickFrames = 0;       // game frames started while recording
+	std::vector<vragent_pick_draw> m_pickDraws;   // the picture's draws in the eye's walk
+	std::vector<PickSlot> m_pickSlots;
+	size_t m_pickBase = 0;      // the first slot that counts: after a background warp, the warp's
+	s32 m_pickPending = -1;     // the draw drawn next, sampled by afterDraw
+	std::vector<vragent_pick_draw> m_pickFound;   // the result, top first
+	std::chrono::steady_clock::duration m_pickTime{};
+	CachedTexture * m_pickTexture = nullptr;
+	graphics::ObjectHandle m_pickFBO;
+	std::unique_ptr<graphics::PixelReadBuffer> m_pickRead;
+	u32 m_pickBytesPerPixel = 4;
+
+	// Texture thumbnails
+	static constexpr u32 MaxThumbSize = 256;
+	CachedTexture * m_thumbTexture = nullptr;
+	graphics::ObjectHandle m_thumbFBO;
+	graphics::ObjectHandle m_thumbSourceFBO;
+	std::unique_ptr<graphics::PixelReadBuffer> m_thumbRead;
 };
 
 } // namespace vr

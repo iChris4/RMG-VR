@@ -67,6 +67,8 @@ struct TextureCache
 	void activateMSDummy(u32 _t);
 	void update(u32 _t);
 	void toggleDumpTex();
+	// A cached texture by its crc (VR: an element's thumbnail); nullptr if not cached
+	const CachedTexture * findTexture(u64 _crc) const;
 
 	static TextureCache & get();
 
