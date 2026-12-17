@@ -67,6 +67,7 @@ set(RMG_SOURCES
     UserInterface/Dialog/LogDialog.ui
     UserInterface/Dialog/IssueReport/IssueReportWindow.cpp
     UserInterface/Dialog/IssueReport/ReportImageView.cpp
+    UserInterface/Dialog/VRElements/VRElementsWindow.cpp
     UserInterface/NoFocusDelegate.cpp
     UserInterface/EventFilter.cpp
     UserInterface/UIResources.rc
@@ -76,6 +77,7 @@ set(RMG_SOURCES
     Utilities/QtKeyToSdl3Key.cpp
     Utilities/QtMessageBox.cpp
     OnScreenDisplay.cpp
+    VR/ElementSelector.cpp
     Callbacks.cpp
     VidExt.cpp
     main.cpp

@@ -14,6 +14,7 @@
 #include "Dialog/SettingsDialog.hpp"
 #include "Dialog/RomInfoDialog.hpp"
 #include "Dialog/IssueReport/IssueReportWindow.hpp"
+#include "Dialog/VRElements/VRElementsWindow.hpp"
 #ifdef UPDATER
 #include "UserInterface/Dialog/Update/DownloadUpdateDialog.hpp"
 #include "UserInterface/Dialog/Update/InstallUpdateDialog.hpp"
@@ -886,6 +887,7 @@ void MainWindow::updateActions(bool inEmulation, bool isPaused)
     this->action_System_VRRecenter->setVisible(CoreHasVR());
     this->action_System_VRRecenter->setEnabled(inEmulation && CoreIsVREnabled());
     this->action_System_VRRecenter->setShortcut(QKeySequence(keyBinding));
+    this->action_System_VRElements->setVisible(CoreHasVR());
     // the menu entry shows the hotkey, which is an action of its own: in a VR session the hotkey
     // saves a report at once, the menu always opens the window
     keyBinding = QString::fromStdString(CoreSettingsGetStringValue(SettingsID::KeyBinding_IssueReport));
@@ -1310,6 +1312,7 @@ void MainWindow::connectActionSignals(void)
             &MainWindow::on_Action_System_Screenshot);
     connect(this->action_System_VRRecenter, &QAction::triggered, this, &MainWindow::on_Action_System_VRRecenter);
     connect(this->action_System_IssueReport, &QAction::triggered, this, &MainWindow::on_Action_System_IssueReport);
+    connect(this->action_System_VRElements, &QAction::triggered, this, &MainWindow::on_Action_System_VRElements);
     connect(this->action_IssueReport_Hotkey, &QAction::triggered, this, &MainWindow::on_Action_IssueReport_Hotkey);
     connect(this->action_RecordIssue_Hotkey, &QAction::triggered, this, &MainWindow::on_Action_RecordIssue_Hotkey);
     connect(this->action_System_LimitFPS, &QAction::triggered, this, &MainWindow::on_Action_System_LimitFPS);
@@ -1908,6 +1911,15 @@ Dialog::IssueReportWindow* MainWindow::getIssueReportWindow(void)
 void MainWindow::on_Action_System_IssueReport(void)
 {
     this->getIssueReportWindow()->OpenAndCapture();
+}
+
+void MainWindow::on_Action_System_VRElements(void)
+{
+    if (this->vrElementsWindow == nullptr)
+    {
+        this->vrElementsWindow = new Dialog::VRElementsWindow(this);
+    }
+    this->vrElementsWindow->Open();
 }
 
 void MainWindow::on_Action_IssueReport_Hotkey(void)

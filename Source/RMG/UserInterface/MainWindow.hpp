@@ -41,6 +41,7 @@ namespace UserInterface
 namespace Dialog
 {
 class IssueReportWindow;
+class VRElementsWindow;
 }
 
 class MainWindow : public QMainWindow, private Ui::MainWindow
@@ -111,6 +112,8 @@ class MainWindow : public QMainWindow, private Ui::MainWindow
 
     // System > Issue Report, made when first used
     Dialog::IssueReportWindow* issueReportWindow = nullptr;
+    // System > VR Elements, made when first used
+    Dialog::VRElementsWindow* vrElementsWindow = nullptr;
 
     bool ui_SilentUpdateCheck = false;
 
@@ -201,6 +204,7 @@ class MainWindow : public QMainWindow, private Ui::MainWindow
     void on_Action_System_Screenshot(void);
     void on_Action_System_VRRecenter(void);
     void on_Action_System_IssueReport(void);
+    void on_Action_System_VRElements(void);
     void on_Action_IssueReport_Hotkey(void);
     void on_Action_RecordIssue_Hotkey(void);
     void on_Action_System_LimitFPS(void);
