@@ -311,6 +311,8 @@ bool Agent::_sample(EyeMap & _map, s32 _draw)
 	const CachedTexture * pTexture = pBuffer->m_pTexture;
 	if (pTexture->frameBufferTexture == CachedTexture::fbMultiSample) {
 		pBuffer->resolveMultisampledTexture(true);
+		// More draws follow: a later resolve (the copy to RDRAM) must not reuse this one
+		pBuffer->m_resolved = false;
 		if (pBuffer->m_pResolveTexture == nullptr)
 			return false;
 		source = pBuffer->m_resolveFBO;

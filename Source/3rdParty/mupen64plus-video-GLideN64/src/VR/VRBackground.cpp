@@ -65,6 +65,9 @@ bool Background::warp(FrameBuffer * _pBuffer, VRBackgroundParameters & _params)
 	ObjectHandle readBuffer = _pBuffer->m_FBO;
 	if (pSource->frameBufferTexture == CachedTexture::fbMultiSample) {
 		_pBuffer->resolveMultisampledTexture(true);
+		// The 3D is drawn into the buffer next: a later resolve (the copy to RDRAM, Mario Kart 64's
+		// jumbotron) must not reuse this one, which holds only the background
+		_pBuffer->m_resolved = false;
 		pSource = _pBuffer->m_pResolveTexture;
 		readBuffer = _pBuffer->m_resolveFBO;
 	}
