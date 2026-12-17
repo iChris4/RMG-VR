@@ -67,11 +67,8 @@ bool ElementSelector::Acquire()
         return false;
     }
     std::lock_guard lock(m_mutex);
-    if (++m_users == 1)
-    {
-        // the users show the picker and the notices
-        m_commands.push_back([] { return SetPicker(VRAGENT_PICKER_FRONTEND, VRAGENT_SET_FRONTEND); });
-    }
+    AddUser();
+    ++m_tickUsers;
     if (!m_ticking)
     {
         m_ticking = true;
@@ -82,36 +79,78 @@ bool ElementSelector::Acquire()
 
 void ElementSelector::Release()
 {
-    bool turnedOn = false;
-    bool last = true;
+    uint32_t fields = 0;
     {
         std::lock_guard lock(m_mutex);
-        if (m_users == 0)
+        if (m_tickUsers == 0)
         {
             return;
         }
-        if (--m_users == 0)
+        if (--m_tickUsers == 0)
         {
-            turnedOn = m_turnedOn;
-            m_turnedOn = false;
-            m_commands.clear();
             // the tick job may be dropped with the emulation thread's queue: a new one next time
             m_ticking = false;
             ++m_generation;
         }
-        else
-        {
-            last = false;
-        }
+        fields = RemoveUser();
     }
     // GLideN64 shows its picker and notices again, and the headset stops highlighting what the
     // window or menu picked
-    if (last && IsGameLoaded())
+    if (fields != 0 && IsGameLoaded())
     {
-        const uint32_t fields = VRAGENT_SET_FRONTEND | (turnedOn ? VRAGENT_SET_ON : 0u);
         Agent::EmuThread::Get().Run<bool>([fields] { return SetPicker(0, fields); }, 300ms);
     }
     Agent::EmuThread::Get().Release();
+}
+
+void ElementSelector::AcquireOnEmuThread()
+{
+    std::lock_guard lock(m_mutex);
+    AddUser();
+}
+
+void ElementSelector::ReleaseOnEmuThread(bool callPlugin)
+{
+    uint32_t fields = 0;
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_users <= m_tickUsers)
+        {
+            return;
+        }
+        fields = RemoveUser();
+    }
+    if (fields != 0 && callPlugin && IsGameLoaded())
+    {
+        SetPicker(0, fields);
+    }
+}
+
+void ElementSelector::SetMenuActive(bool active)
+{
+    std::lock_guard lock(m_mutex);
+    m_menuActive = active;
+}
+
+void ElementSelector::AddUser()
+{
+    if (++m_users == 1)
+    {
+        // the users show the picker and the notices
+        m_commands.push_back([] { return SetPicker(VRAGENT_PICKER_FRONTEND, VRAGENT_SET_FRONTEND); });
+    }
+}
+
+uint32_t ElementSelector::RemoveUser()
+{
+    if (m_users == 0 || --m_users > 0)
+    {
+        return 0;
+    }
+    const bool turnedOn = m_turnedOn;
+    m_turnedOn = false;
+    m_commands.clear();
+    return (m_menuActive ? 0u : VRAGENT_SET_FRONTEND) | (turnedOn ? VRAGENT_SET_ON : 0u);
 }
 
 void ElementSelector::ScheduleTick(uint64_t generation)
@@ -222,6 +261,26 @@ void ElementSelector::SetGameSettings(int backgroundMode, float backgroundScale,
         settings.background_mode = backgroundMode;
         settings.background_scale = std::clamp(backgroundScale, 1.0f, 8.0f);
         settings.units_per_meter = std::clamp(unitsPerMeter, 0.0f, 100000.0f);
+        return CoreAgentGfxSetGameSettings(settings);
+    });
+}
+
+void ElementSelector::SetGameSettings(const vragent_game_settings& wanted)
+{
+    Post([wanted] {
+        vragent_game_settings settings{};
+        if (!CoreAgentGfxGetGameSettings(settings))
+        {
+            return false;
+        }
+        settings.background_mode = wanted.background_mode;
+        settings.background_scale = std::clamp(wanted.background_scale, 1.0f, 8.0f);
+        settings.units_per_meter = std::clamp(wanted.units_per_meter, 0.0f, 100000.0f);
+        settings.flat_mode = std::clamp(wanted.flat_mode, -1, 2);
+        settings.have_camera_height = wanted.have_camera_height;
+        settings.camera_height = std::clamp(wanted.camera_height, -10.0f, 10.0f);
+        settings.have_camera_forward = wanted.have_camera_forward;
+        settings.camera_forward = std::clamp(wanted.camera_forward, -10.0f, 10.0f);
         return CoreAgentGfxSetGameSettings(settings);
     });
 }

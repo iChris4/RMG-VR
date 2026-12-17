@@ -1020,6 +1020,259 @@ ToolResult ClearVRControls(const ToolArgs&)
     }
     return ToolResult::Text("The real VR controllers are read again.");
 }
+
+// ---------------------------------------------------------------- the VR menu
+
+// the agent's aim of each hand, kept between calls
+CoreAgentAim s_aim;
+bool s_aim_set = false;
+
+bool WaitHeadsetFrames(u64 count)
+{
+    CoreAgentVRInfo info;
+    if (!CoreAgentGetVRInfo(info))
+    {
+        return false;
+    }
+    const u64 target = info.frames + count;
+    return WaitUntil([&] { return CoreAgentGetVRInfo(info) && info.frames >= target; }, 1500ms);
+}
+
+void SetMenuAim()
+{
+    if (!CoreAgentSetVRAim(s_aim_set ? &s_aim : nullptr))
+    {
+        throw ToolError(CoreGetError());
+    }
+}
+
+// holds the VR controllers' inputs for a few headset frames, then gives them back
+void HoldHands(const CoreAgentHands& hands, u64 frames)
+{
+    if (!CoreAgentSetVRHands(&hands))
+    {
+        throw ToolError(CoreGetError());
+    }
+    WaitHeadsetFrames(frames);
+    CoreAgentHands released;
+    CoreAgentSetVRHands(&released);
+    WaitHeadsetFrames(3);
+    CoreAgentSetVRHands(nullptr);
+}
+
+std::string DescribeVRMenu(const CoreAgentVRMenu& menu)
+{
+    static const char* const hands[] = {"left", "right"};
+    std::string text = std::format("VR menu {}{}.", menu.open ? "open" : "closed",
+                                   menu.callback ? "" : " (RMG did not register its menu with the core)");
+    if (menu.open)
+    {
+        text += std::format(" Panel {:.2f} x {:.2f} m, placed {:.2f} m from the head; opened {} time(s).",
+                            menu.panelWidth, menu.panelHeight, menu.panelDistance, menu.openSerial);
+    }
+    if (menu.withheld)
+    {
+        text += " The VR controllers are kept from the game.";
+    }
+    if (menu.toast)
+    {
+        text += " The toast shows.";
+    }
+    if (menu.pickArmed)
+    {
+        text += menu.pickHand >= 0 ? std::format(" A pick is armed: the {} hand's beam picks.", hands[menu.pickHand])
+                                   : std::string(" A pick is armed: no hand points off the panel.");
+    }
+    if (menu.picks > 0)
+    {
+        text += std::format(" {} pick(s), the last at ({:.3f}, {:.3f}) of the left eye's picture{}.", menu.picks,
+                            menu.pickU, menu.pickV, menu.pickInPicture ? "" : " (outside the game's picture)");
+    }
+    for (int hand = 0; hand < 2; hand++)
+    {
+        text += std::format("\n{} hand: {}", hands[hand], menu.tracked[hand] ? "tracked" : "not tracked");
+        if (menu.onPanel[hand])
+        {
+            text += std::format(", on the panel at ({:.0f}, {:.0f})", menu.x[hand], menu.y[hand]);
+        }
+        text += std::format(", {} press(es), {} release(s), wheel {:.1f}.", menu.presses[hand], menu.releases[hand],
+                            menu.wheel[hand]);
+    }
+    text += std::format("\nPanel images drawn: {}.", menu.drawn);
+    if (s_aim_set)
+    {
+        text += " The aim is the agent's (vr_menu action=release gives it back).";
+    }
+    return text;
+}
+
+struct MenuImage
+{
+    std::vector<u8> rgba;
+    int width = 0;
+    int height = 0;
+    std::string error;
+};
+
+ToolResult VRMenuTool(const ToolArgs& args)
+{
+    (void)RequireVRSession();
+    if (!CoreHasVRMenu() || !CoreHasAgentVRMenu())
+    {
+        throw ToolError("The core has no VR menu.");
+    }
+    const std::string action = Lower(args.GetString("action", "state"));
+    const int hand = Lower(args.GetString("hand", "right")) == "left" ? 0 : 1;
+    std::string done;
+
+    if (action == "open" || action == "close")
+    {
+        CoreVRMenuSetOpen(action == "open");
+        WaitHeadsetFrames(4);
+        done = action == "open" ? "Opened." : "Closed.";
+    }
+    else if (action == "toggle")
+    {
+        // the left stick's click, as the user opens and closes it
+        CoreAgentHands hands;
+        hands.buttons = 8;
+        HoldHands(hands, 4);
+        done = "Clicked the left stick.";
+    }
+    else if (action == "point" || action == "click")
+    {
+        if (!args.Has("x") || !args.Has("y"))
+        {
+            throw ToolError("x and y: the canvas point, pixels from its top left (1440 x 1080).");
+        }
+        s_aim.valid[hand] = true;
+        s_aim.pose[hand] = CoreAgentHead{};
+        s_aim.pose[hand].x = hand == 0 ? -0.15f : 0.15f;
+        s_aim.pose[hand].y = -0.3f;
+        s_aim.pose[hand].z = -0.3f;
+        s_aim.atCanvas[hand] = true;
+        s_aim.canvasX[hand] = static_cast<float>(std::clamp(args.GetNumber("x", 0.0), 0.0, 1439.0));
+        s_aim.canvasY[hand] = static_cast<float>(std::clamp(args.GetNumber("y", 0.0), 0.0, 1079.0));
+        s_aim_set = true;
+        SetMenuAim();
+        WaitHeadsetFrames(3);
+        done = std::format("The {} hand points at ({:.0f}, {:.0f}).", hand == 0 ? "left" : "right",
+                           s_aim.canvasX[hand], s_aim.canvasY[hand]);
+        if (action == "click")
+        {
+            CoreAgentHands hands;
+            hands.trigger[hand] = 1.0f;
+            HoldHands(hands, 4);
+            done += " Clicked (trigger pulled and released).";
+        }
+    }
+    else if (action == "aim")
+    {
+        // a pose's angles from the hand's position, to point off the panel (at the game, for a pick)
+        s_aim.valid[hand] = true;
+        s_aim.atCanvas[hand] = false;
+        CoreAgentHead& pose = s_aim.pose[hand];
+        pose = CoreAgentHead{};
+        pose.yaw = static_cast<float>(std::clamp(args.GetNumber("yaw_deg", 0.0), -180.0, 180.0));
+        pose.pitch = static_cast<float>(std::clamp(args.GetNumber("pitch_deg", 0.0), -89.0, 89.0));
+        pose.x = hand == 0 ? -0.15f : 0.15f;
+        pose.y = -0.3f;
+        pose.z = -0.3f;
+        s_aim_set = true;
+        SetMenuAim();
+        WaitHeadsetFrames(3);
+        done = std::format("The {} hand aims at yaw {:.1f}, pitch {:.1f} degrees.", hand == 0 ? "left" : "right",
+                           pose.yaw, pose.pitch);
+    }
+    else if (action == "trigger")
+    {
+        CoreAgentHands hands;
+        hands.trigger[hand] = 1.0f;
+        HoldHands(hands, 4);
+        done = "Pulled and released the trigger.";
+    }
+    else if (action == "scroll")
+    {
+        // the thumbstick scrolls up to 8 steps a second
+        const double steps = std::clamp(args.GetNumber("steps", -3.0), -40.0, 40.0);
+        CoreAgentHands hands;
+        hands.stick[hand][1] = steps >= 0.0 ? 1.0f : -1.0f;
+        if (!CoreAgentSetVRHands(&hands))
+        {
+            throw ToolError(CoreGetError());
+        }
+        WaitUntil([] { return false; }, std::chrono::milliseconds(static_cast<int>(std::abs(steps) * 125.0)));
+        CoreAgentSetVRHands(nullptr);
+        WaitHeadsetFrames(3);
+        done = std::format("Scrolled about {:.0f} step(s) ({}).", std::abs(steps), steps >= 0.0 ? "up" : "down");
+    }
+    else if (action == "pick")
+    {
+        CoreVRMenuSetPick(args.GetBool("armed", true));
+        WaitHeadsetFrames(3);
+        done = "Pick armed: aim off the panel at the game and pull the trigger (action=trigger).";
+    }
+    else if (action == "release")
+    {
+        s_aim = CoreAgentAim{};
+        s_aim_set = false;
+        SetMenuAim();
+        CoreAgentSetVRHands(nullptr);
+        done = "The tracked aim and controllers are used again.";
+    }
+    else if (action != "state" && action != "image")
+    {
+        throw ToolError("action: state, open, close, toggle, point, click, aim, trigger, scroll, pick, release or "
+                        "image.");
+    }
+
+    CoreAgentVRMenu menu;
+    if (!CoreAgentGetVRMenu(menu))
+    {
+        throw ToolError(CoreGetError());
+    }
+    std::string text = (done.empty() ? "" : done + "\n") + DescribeVRMenu(menu);
+    if (action != "image")
+    {
+        return ToolResult::Text(text + "\n" + DescribeEmulationState());
+    }
+
+    // the panel's last image (the core's texture the menu draws into)
+    const MenuImage image = RunOnEmuThread<MenuImage>([] {
+        MenuImage read;
+        if (!CoreAgentReadVRMenu(read.rgba, read.width, read.height))
+        {
+            read.error = CoreGetError();
+        }
+        return read;
+    });
+    if (!image.error.empty())
+    {
+        throw ToolError("No panel image: " + image.error + " (it is drawn while the menu or the toast shows).");
+    }
+    // premultiplied over transparent: shown over grey
+    std::vector<u8> rgb(static_cast<size_t>(image.width) * image.height * 3);
+    for (size_t i = 0, pixels = static_cast<size_t>(image.width) * image.height; i < pixels; i++)
+    {
+        const u8* source = &image.rgba[i * 4];
+        const int behind = 64 * (255 - source[3]) / 255;
+        for (int c = 0; c < 3; c++)
+        {
+            rgb[i * 3 + c] = static_cast<u8>(std::min(255, source[c] + behind));
+        }
+    }
+    const int max_width = static_cast<int>(std::clamp(args.GetNumber("max_width", 960.0), 160.0, 1536.0));
+    int width = 0;
+    int height = 0;
+    const std::vector<u8> png = EncodePng(rgb, image.width, image.height, max_width, &width, &height);
+    ToolResult result = ToolResult::Text(std::format(
+        "{}\nThe panel's image {}x{} (of {}x{}: the canvas 1440 wide, then the beams' strips and the pick's ring), "
+        "over grey.{}",
+        text, width, height, image.width, image.height,
+        menu.open || menu.toast ? "" : " Neither the menu nor the toast shows now: it is the last image drawn."));
+    result.AddImagePng(png);
+    return result;
+}
 } // namespace
 
 bool HasVRPictures()
@@ -1129,6 +1382,12 @@ void ClearAgentVR()
         CoreAgentSetVRHands(nullptr);
         CoreAgentSetEyeCapture(0);
     }
+    if (CoreHasAgentVRMenu())
+    {
+        CoreAgentSetVRAim(nullptr);
+    }
+    s_aim = CoreAgentAim{};
+    s_aim_set = false;
 }
 
 namespace
@@ -1279,5 +1538,32 @@ void RegisterVRTools(ToolRegistry& registry)
                   .input_schema = Schema().Build(),
                   .idempotent = true,
                   .handler = ClearVRControls});
+
+    registry.Add({.name = "vr_menu",
+                  .title = "Drive the VR menu",
+                  .description = "RMG's menu in the headset (the left stick's click opens and closes it): its state, "
+                                 "and the VR controllers' laser pointers as the user uses them. open / close / toggle "
+                                 "(the left stick's click); point (a hand's laser at a canvas pixel x, y from the "
+                                 "top left, 1440 x 1080) and click (point, then the trigger pulled and released); aim "
+                                 "(the laser at yaw_deg / pitch_deg, off the panel: at the game for a pick); trigger; "
+                                 "scroll (steps, up positive); pick (arms a pick: aim at the game, then trigger); "
+                                 "release (the tracked aim again); image (the panel's last image, over grey). While "
+                                 "open the VR controllers give the game nothing; the aim stays the agent's until "
+                                 "release.",
+                  .input_schema = Schema()
+                                      .String("action", "state (default), open, close, toggle, point, click, aim, "
+                                                        "trigger, scroll, pick, release or image.",
+                                              {"state", "open", "close", "toggle", "point", "click", "aim",
+                                               "trigger", "scroll", "pick", "release", "image"})
+                                      .String("hand", "right (default) or left.", {"right", "left"})
+                                      .Number("x", "point, click: canvas pixels from the left, 0 to 1439.")
+                                      .Number("y", "point, click: canvas pixels from the top, 0 to 1079.")
+                                      .Number("yaw_deg", "aim: degrees from home, positive to the right.")
+                                      .Number("pitch_deg", "aim: degrees, positive up.")
+                                      .Number("steps", "scroll: wheel steps, up positive (default -3).")
+                                      .Boolean("armed", "pick: false disarms (default true).")
+                                      .Number("max_width", "image: at most this wide (default 960).")
+                                      .Build(),
+                  .handler = VRMenuTool});
 }
 } // namespace Agent

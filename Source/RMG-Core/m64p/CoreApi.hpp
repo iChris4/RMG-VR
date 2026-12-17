@@ -22,6 +22,39 @@
 typedef int        (*ptr_VR_IsEnabled)(void);
 typedef m64p_error (*ptr_VR_Recenter)(void);
 typedef int        (*ptr_VR_GetState)(void);
+// the frontend's menu in the headset (m64p_vr.h 1.1)
+struct m64p_vr_menu_hand_v1
+{
+    uint32_t tracked;
+    uint32_t on_panel;
+    float x, y;
+    uint32_t presses;
+    uint32_t releases;
+    float wheel;
+};
+struct m64p_vr_menu_frame_v1
+{
+    uint32_t size;
+    int event; // 1 frame, 2 session end
+    uint32_t texture;
+    uint32_t is_srgb;
+    uint32_t open;
+    uint32_t open_serial;
+    uint32_t toast;
+    uint32_t pick_armed;
+    int32_t pick_hand;
+    uint32_t picks;
+    float pick_u, pick_v;
+    uint32_t pick_in_picture;
+    int64_t time_ns;
+    m64p_vr_menu_hand_v1 hand[2];
+};
+typedef void (*ptr_VR_MenuCallback)(void* context, const m64p_vr_menu_frame_v1* frame);
+typedef m64p_error (*ptr_VR_MenuSetCallback)(ptr_VR_MenuCallback callback, void* context);
+typedef m64p_error (*ptr_VR_MenuSetOpen)(int open);
+typedef m64p_error (*ptr_VR_MenuSetPick)(int armed);
+typedef m64p_error (*ptr_VR_MenuShowToast)(unsigned int ms);
+typedef m64p_error (*ptr_VR_MenuPulse)(int hand, float amplitude, unsigned int ms);
 
 // the core's agent functions (api/m64p_agent.h), for the Agent Server
 typedef void (*ptr_Agent_Tick)(void* context, int point);
@@ -187,6 +220,40 @@ typedef m64p_error (*ptr_Agent_SetEyeCapture)(int seconds);
 typedef m64p_error (*ptr_Agent_ReadEye)(int eye, void* pixels, size_t size, m64p_agent_eye_info_v1* info);
 typedef m64p_error (*ptr_Agent_ReadEyeScaled)(int eye, int max_width, void* pixels, size_t size,
                                               m64p_agent_eye_info_v1* info);
+struct m64p_agent_aim_v1
+{
+    unsigned int size;
+    int valid[2];
+    m64p_agent_head_v1 pose[2];
+    int at_canvas[2];
+    float canvas_x[2], canvas_y[2];
+};
+struct m64p_agent_vr_menu_v1
+{
+    unsigned int size;
+    int callback;
+    int open;
+    unsigned int open_serial;
+    int toast;
+    int withheld;
+    int pick_armed;
+    int pick_hand;
+    unsigned int picks;
+    float pick_u, pick_v;
+    int pick_in_picture;
+    int tracked[2];
+    int on_panel[2];
+    float x[2], y[2];
+    unsigned int presses[2];
+    unsigned int releases[2];
+    float wheel[2];
+    float panel_width, panel_height;
+    float panel_distance;
+    uint64_t drawn;
+};
+typedef m64p_error (*ptr_Agent_SetVRAim)(const m64p_agent_aim_v1* aim);
+typedef m64p_error (*ptr_Agent_GetVRMenu)(m64p_agent_vr_menu_v1* menu);
+typedef m64p_error (*ptr_Agent_ReadVRMenu)(void* pixels, size_t size, int* width, int* height);
 
 namespace m64p
 {
@@ -221,8 +288,14 @@ class CoreApi
     ptr_VR_IsEnabled VRIsEnabled;
     ptr_VR_Recenter VRRecenter;
     ptr_VR_GetState VRGetState;
+    // the VR menu: optional too (an older core)
+    ptr_VR_MenuSetCallback VRMenuSetCallback;
+    ptr_VR_MenuSetOpen VRMenuSetOpen;
+    ptr_VR_MenuSetPick VRMenuSetPick;
+    ptr_VR_MenuShowToast VRMenuShowToast;
+    ptr_VR_MenuPulse VRMenuPulse;
 
-    // optional: a core without them has no agent support
+  // optional: a core without them has no agent support
     ptr_Agent_SetTick AgentSetTick;
     ptr_Agent_GetCounters AgentGetCounters;
     ptr_Agent_ReadScreen AgentReadScreen;
@@ -259,6 +332,10 @@ class CoreApi
     // issue report recordings: optional too (an older core)
     ptr_Agent_SetInputHook AgentSetInputHook;
     ptr_Agent_ReadEyeScaled AgentReadEyeScaled;
+    // the VR menu: optional too (an older core)
+    ptr_Agent_SetVRAim AgentSetVRAim;
+    ptr_Agent_GetVRMenu AgentGetVRMenu;
+    ptr_Agent_ReadVRMenu AgentReadVRMenu;
 
   private:
     bool hooked = false;
