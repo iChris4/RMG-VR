@@ -459,4 +459,14 @@ int CoreAgentGfxPick(int eye, float u, float v);
 // the last pick and its draws, top first
 bool CoreAgentGfxGetPick(vragent_pick& pick, std::vector<vragent_pick_draw>& draws);
 
+// GLideN64's graphics settings that apply while a game runs (VRAgent API 5): the info and every key
+bool CoreAgentGfxGetGraphics(vragent_graphics_info& info, std::vector<vragent_graphics_setting>& settings);
+
+// changes a key, saved for the VRAGENT_GRAPHICS_* target; applied at the first VI 0.3 s later.
+// Returns 0, VRAGENT_GRAPHICS_SAVED_ONLY (saved for all games; this game's own value stays in use), a
+// VRAGENT_ERROR_* (VRAGENT_ERROR_IO: not saved; the error says why), or CORE_AGENT_GFX_MISSING without
+// the function
+#define CORE_AGENT_GFX_MISSING -100
+int CoreAgentGfxSetGraphics(const std::string& key, float value, int target);
+
 #endif // CORE_AGENT_HPP

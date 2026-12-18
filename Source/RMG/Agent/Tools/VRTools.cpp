@@ -1084,6 +1084,123 @@ ToolResult ClearVRControls(const ToolArgs&)
     return ToolResult::Text("The real VR controllers are read again.");
 }
 
+// ---------------------------------------------------------------- GLideN64's graphics settings
+
+struct GraphicsRead
+{
+    bool ok = false;
+    std::string error;
+    vragent_graphics_info info{};
+    std::vector<vragent_graphics_setting> settings;
+};
+
+GraphicsRead ReadGraphics()
+{
+    return RunOnEmuThread<GraphicsRead>([] {
+        GraphicsRead r;
+        r.ok = CoreAgentGfxGetGraphics(r.info, r.settings);
+        if (!r.ok)
+        {
+            r.error = CoreGetError();
+        }
+        return r;
+    });
+}
+
+const char* GraphicsSectionName(int section)
+{
+    switch (section)
+    {
+    case VRAGENT_GRAPHICS_SECTION_USER:
+        return "in the user's GLideN64.custom.ini";
+    case VRAGENT_GRAPHICS_SECTION_SHARED:
+        return "GLideN64's shared one (its per-game fixes)";
+    default:
+        return "none";
+    }
+}
+
+ToolResult ListGraphicsSettings(const ToolArgs&)
+{
+    const GraphicsRead r = ReadGraphics();
+    if (!r.ok)
+    {
+        throw ToolError(r.error);
+    }
+    const vragent_graphics_info& info = r.info;
+    std::string text = std::format(
+        "GLideN64's graphics settings (the VR menu's Graphics tab). Game section {}: {}; \"Use per-game "
+        "settings\" {}. GPU: MSAA up to {}x, anisotropy up to {}x. Changes waiting: {}; restarts for changes "
+        "in this game: {}{}.\nkey = value in use (all games' value; this game's when its section sets it) "
+        "[range]:",
+        info.game[0] != '\0' ? info.game : "?", GraphicsSectionName(info.game_section), info.per_game ? "on" : "off",
+        info.max_msaa, info.max_anisotropy, info.pending, info.restarts,
+        info.restarts != 0 ? std::format(" (the last took {} ms)", info.last_restart_ms) : "");
+    for (const vragent_graphics_setting& setting : r.settings)
+    {
+        text += std::format("\n{} = {:g} (all games {:g}{}) [{:g}-{:g}{}]", setting.key, setting.value, setting.global,
+                            setting.has_game ? std::format("; this game {:g}", setting.game) : "", setting.min,
+                            setting.max, setting.is_float ? "" : ", whole");
+    }
+    return ToolResult::Text(text);
+}
+
+ToolResult SetGraphicsSetting(const ToolArgs& args)
+{
+    const std::string key = args.RequireString("key");
+    const std::optional<double> number = args.GetOptionalNumber("value");
+    if (!number)
+    {
+        throw ToolError("value: a number (list_graphics_settings gives the ranges).");
+    }
+    const float value = static_cast<float>(*number);
+    const bool wait = args.GetBool("wait", true);
+    const GraphicsRead before = ReadGraphics();
+    if (!before.ok)
+    {
+        throw ToolError(before.error);
+    }
+    struct Result
+    {
+        int ret = 0;
+        std::string error;
+    };
+    const Result result = RunOnEmuThread<Result>([key, value] {
+        Result r;
+        r.ret = CoreAgentGfxSetGraphics(key, value, VRAGENT_GRAPHICS_NOT_SAVED);
+        if (r.ret != 0)
+        {
+            r.error = CoreGetError();
+        }
+        return r;
+    });
+    if (result.ret != 0)
+    {
+        throw ToolError(result.error);
+    }
+    std::string text = std::format("{} = {:g}: applied, not saved (the VR menu's Graphics tab saves).", key, value);
+    if (IsPaused())
+    {
+        return ToolResult::Text(text + " Paused: GLideN64 applies it at the first VI once the game resumes.");
+    }
+    if (!wait)
+    {
+        return ToolResult::Text(text + " GLideN64 applies it at the first VI 0.3 s from now.");
+    }
+    GraphicsRead after;
+    const bool applied = WaitForEmulation(
+        [&after, &before] {
+            after = ReadGraphics();
+            return after.ok && after.info.pending == 0 && after.info.restarts != before.info.restarts;
+        },
+        5000ms, 50ms);
+    if (!applied)
+    {
+        return ToolResult::Text(text + " GLideN64 has not applied it within 5 s.");
+    }
+    return ToolResult::Text(text + std::format(" GLideN64 restarted with it in {} ms.", after.info.last_restart_ms));
+}
+
 // ---------------------------------------------------------------- the VR menu
 
 // the agent's aim of each hand, kept between calls
@@ -1200,7 +1317,7 @@ ToolResult VRMenuTool(const ToolArgs& args)
             tab = args.RequireString("tab");
             if (!VR::Menu::Get().RequestTab(tab))
             {
-                throw ToolError("tab: Main, VR, Elements, Controllers or Savestates.");
+                throw ToolError("tab: Main, VR, Graphics, Elements, Controllers or Savestates.");
             }
         }
         CoreVRMenuSetOpen(action == "open");
@@ -1623,7 +1740,8 @@ void RegisterVRTools(ToolRegistry& registry)
                   .title = "Drive the VR menu",
                   .description = "RMG's menu in the headset (the left stick's click opens and closes it, the right "
                                  "one when LeftHanded): its state, and the VR controllers' laser pointers as the user "
-                                 "uses them. open (tab: Main, VR, Elements, Controllers, Savestates) / close / toggle "
+                                 "uses them. open (tab: Main, VR, Graphics, Elements, Controllers, Savestates) / close / "
+                                 "toggle "
                                  "(that stick's click); point (a hand's laser at a canvas pixel x, y from the "
                                  "top left, 1440 x 1080) and click (point, then the trigger pulled and released); aim "
                                  "(the laser at yaw_deg / pitch_deg, off the panel: at the game for a pick); trigger; "
@@ -1637,8 +1755,8 @@ void RegisterVRTools(ToolRegistry& registry)
                                               {"state", "open", "close", "toggle", "point", "click", "aim",
                                                "trigger", "scroll", "pick", "release", "image"})
                                       .String("hand", "right (default) or left.", {"right", "left"})
-                                      .String("tab", "open: the tab to show (Main, VR, Elements, Controllers, "
-                                                     "Savestates; default the last one).")
+                                      .String("tab", "open: the tab to show (Main, VR, Graphics, Elements, "
+                                                     "Controllers, Savestates; default the last one).")
                                       .Number("x", "point, click: canvas pixels from the left, 0 to 1439.")
                                       .Number("y", "point, click: canvas pixels from the top, 0 to 1079.")
                                       .Number("yaw_deg", "aim: degrees from home, positive to the right.")
@@ -1648,5 +1766,32 @@ void RegisterVRTools(ToolRegistry& registry)
                                       .Number("max_width", "image: at most this wide (default 960).")
                                       .Build(),
                   .handler = VRMenuTool});
+
+    registry.Add({.name = "list_graphics_settings",
+                  .title = "List GLideN64's graphics settings",
+                  .description = "GLideN64's settings that the VR menu's Graphics tab changes while a game runs: "
+                                 "each key's value in use (with what VR forces: resolution \"Same as output\" 0 "
+                                 "is 4), its all-games value (GLideN64.ini) and this game's (GLideN64.custom.ini, "
+                                 "when \"Use per-game settings\" is on and its section sets it), and where this "
+                                 "game's section comes from.",
+                  .input_schema = Schema().Build(),
+                  .read_only = true,
+                  .handler = ListGraphicsSettings});
+
+    registry.Add({.name = "set_graphics_setting",
+                  .title = "Change a GLideN64 graphics setting",
+                  .description = "Changes one of GLideN64's graphics settings (list_graphics_settings) for the "
+                                 "running game, NOT saved: GLideN64 applies it at the first VI 0.3 s after the "
+                                 "last change, rebuilding its frame buffers, textures and shaders (a short hitch); "
+                                 "paused, once the game resumes. The game's next start reads the saved values "
+                                 "again. Only the VR menu's Graphics tab saves (for all games or this game).",
+                  .input_schema = Schema()
+                                      .String("key", "As in GLideN64.ini, e.g. frameBufferEmulation/nativeResFactor.")
+                                      .Number("value", "Within the key's range (whole numbers are rounded).")
+                                      .Boolean("wait", "Wait until GLideN64 has applied it, up to 5 s (default "
+                                                       "true; not while paused).")
+                                      .Required({"key", "value"})
+                                      .Build(),
+                  .handler = SetGraphicsSetting});
 }
 } // namespace Agent

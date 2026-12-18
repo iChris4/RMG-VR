@@ -1184,3 +1184,49 @@ CORE_EXPORT bool CoreAgentGfxGetPick(vragent_pick& pick, std::vector<vragent_pic
     draws.resize(static_cast<size_t>(std::clamp(copied, 0, static_cast<int>(pick.found))));
     return true;
 }
+
+CORE_EXPORT bool CoreAgentGfxGetGraphics(vragent_graphics_info& info, std::vector<vragent_graphics_setting>& settings)
+{
+    GET_GFX_FUNCTION(VRAgent_GetGraphics, getGraphics);
+    info = {};
+    info.size = sizeof(info);
+    settings.resize(64);
+    const int count = getGraphics(&info, settings.data(), static_cast<uint32_t>(settings.size()));
+    if (!gfx_result("CoreAgentGfxGetGraphics", count))
+    {
+        settings.clear();
+        return false;
+    }
+    settings.resize(static_cast<size_t>(std::min(count, static_cast<int>(settings.size()))));
+    return true;
+}
+
+CORE_EXPORT int CoreAgentGfxSetGraphics(const std::string& key, float value, int target)
+{
+    ptr_VRAgent_SetGraphics setGraphics = get_gfx_function<ptr_VRAgent_SetGraphics>("VRAgent_SetGraphics");
+    if (setGraphics == nullptr)
+    {
+        CoreSetError("CoreAgentGfxSetGraphics Failed: the video plugin has no VR graphics settings");
+        return CORE_AGENT_GFX_MISSING;
+    }
+    const int ret = setGraphics(key.c_str(), value, target);
+    switch (ret)
+    {
+    case 0:
+    case VRAGENT_GRAPHICS_SAVED_ONLY:
+        break;
+    case VRAGENT_ERROR_INPUT:
+        CoreSetError("CoreAgentGfxSetGraphics Failed: unknown key, value out of range, or bad target");
+        break;
+    case VRAGENT_ERROR_STATE:
+        CoreSetError("CoreAgentGfxSetGraphics Failed: no game");
+        break;
+    case VRAGENT_ERROR_IO:
+        CoreSetError("CoreAgentGfxSetGraphics Failed: GLideN64's settings file could not be written");
+        break;
+    default:
+        CoreSetError("CoreAgentGfxSetGraphics Failed: error " + std::to_string(ret));
+        break;
+    }
+    return ret;
+}
