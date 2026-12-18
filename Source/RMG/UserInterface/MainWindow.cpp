@@ -108,7 +108,15 @@ bool MainWindow::Init(QApplication* app, bool showUI, bool launchROM)
         this->showErrorMessage("CoreApplyPluginSettings() Failed", QString::fromStdString(CoreGetError()));
     }
 
-    // the VR menu in the headset, when the core has it
+    // the VR menu in the headset, when the core has it; its Main tab uses the System menu's actions
+    // as a click on them would (the menu queues them to this thread)
+    VR::Menu::HostActions vrActions;
+    vrActions.togglePause = [this] { this->action_System_Pause->trigger(); };
+    vrActions.toggleSpeedLimiter = [this] { this->action_System_LimitFPS->trigger(); };
+    vrActions.screenshot = [this] { this->action_System_Screenshot->trigger(); };
+    vrActions.softReset = [this] { this->action_System_SoftReset->trigger(); };
+    vrActions.stop = [this] { this->action_System_Shutdown->trigger(); };
+    VR::Menu::Get().SetHostActions(std::move(vrActions));
     VR::Menu::Get().Register();
 
     this->configureTheme(app);

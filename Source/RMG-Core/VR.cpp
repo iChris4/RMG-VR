@@ -15,6 +15,7 @@
 
 #include "m64p/Api.hpp"
 
+#include <cstddef>
 #include <string>
 
 //
@@ -60,6 +61,20 @@ static void vr_menu_callback(void*, const m64p_vr_menu_frame_v1* core)
         to.presses = from.presses;
         to.releases = from.releases;
         to.wheel = from.wheel;
+    }
+    if (core->size >= offsetof(m64p_vr_menu_frame_v1, capture) + sizeof(core->capture))
+    {
+        frame.haveInputs = true;
+        for (int hand = 0; hand < 2; hand++)
+        {
+            frame.inputs.stick[hand][0] = core->inputs.stick[hand][0];
+            frame.inputs.stick[hand][1] = core->inputs.stick[hand][1];
+            frame.inputs.trigger[hand] = core->inputs.trigger[hand];
+            frame.inputs.grip[hand] = core->inputs.grip[hand];
+        }
+        frame.inputs.buttons = core->inputs.buttons;
+        frame.inputs.readable = core->inputs.readable != 0;
+        frame.capture = core->capture != 0;
     }
     l_MenuCallback(l_MenuContext, frame);
 }
@@ -183,4 +198,18 @@ CORE_EXPORT bool CoreVRMenuPulse(int hand, float amplitude, unsigned int ms)
         return false;
     }
     return vr_menu_result("CoreVRMenuPulse m64p::Core.VRMenuPulse()", m64p::Core.VRMenuPulse(hand, amplitude, ms));
+}
+
+CORE_EXPORT bool CoreHasVRMenuCapture(void)
+{
+    return m64p::Core.IsHooked() && m64p::Core.VRMenuSetCapture != nullptr;
+}
+
+CORE_EXPORT bool CoreVRMenuSetCapture(bool on)
+{
+    if (!m64p::Core.IsHooked() || m64p::Core.VRMenuSetCapture == nullptr)
+    {
+        return false;
+    }
+    return vr_menu_result("CoreVRMenuSetCapture m64p::Core.VRMenuSetCapture()", m64p::Core.VRMenuSetCapture(on ? 1 : 0));
 }

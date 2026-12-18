@@ -79,6 +79,9 @@ set(RMG_SOURCES
     OnScreenDisplay.cpp
     VR/ElementSelector.cpp
     VR/VRMenu.cpp
+    VR/VRMenuTabControllers.cpp
+    VR/VRMenuTabMain.cpp
+    VR/VRMenuTabSavestates.cpp
     VR/VRMenuWidgets.cpp
     Callbacks.cpp
     VidExt.cpp

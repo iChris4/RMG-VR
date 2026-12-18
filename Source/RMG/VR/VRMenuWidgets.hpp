@@ -59,6 +59,21 @@ bool Combo(const char* label, const char* tooltip, int* value, const std::vector
 
 // A button drawn selected (a choice among several)
 bool ChoiceButton(const char* label, bool selected, const ImVec2& size);
+
+// DolphinXR's Main tab button: centred, about 22 font widths wide and 1.6 times as tall as a row
+bool BigButton(const char* label);
+
+// A line of text centred in the window (greyed with `disabled`)
+void CenteredText(const std::string& text, bool disabled = false);
+
+// A button whose action takes a second press: with `confirmLabel`, a first press shows it instead
+// of `label` for 4 s (in orange), and only a press then returns true; without it (nullptr), it acts
+// at once. `id` stays the same while the label changes. One button at a time waits for its second
+// press. Width 0: the label's; big: a BigButton's size, centred.
+bool ConfirmButton(const char* id, const char* label, const char* confirmLabel, float width = 0.0f,
+                   bool big = false);
+// Forgets a first press (the menu closed, say)
+void ResetConfirm();
 } // namespace VR::MenuWidgets
 
 #endif // VR_VRMENUWIDGETS_HPP

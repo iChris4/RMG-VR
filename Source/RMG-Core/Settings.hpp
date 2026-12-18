@@ -146,6 +146,23 @@ enum class SettingsID
     VR_FlatMode,
     VR_ControllerPort,
     VR_ControllerRumble,
+    VR_LeftHanded,
+    // the VR controllers' mapping: the VR input of each N64 input
+    VR_MapA,
+    VR_MapB,
+    VR_MapZ,
+    VR_MapL,
+    VR_MapR,
+    VR_MapStart,
+    VR_MapCUp,
+    VR_MapCDown,
+    VR_MapCLeft,
+    VR_MapCRight,
+    VR_MapDUp,
+    VR_MapDDown,
+    VR_MapDLeft,
+    VR_MapDRight,
+    VR_MapStick,
 
     // Agent Server (MCP) Settings
     Agent_Enabled,

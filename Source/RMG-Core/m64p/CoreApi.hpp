@@ -22,7 +22,7 @@
 typedef int        (*ptr_VR_IsEnabled)(void);
 typedef m64p_error (*ptr_VR_Recenter)(void);
 typedef int        (*ptr_VR_GetState)(void);
-// the frontend's menu in the headset (m64p_vr.h 1.1)
+// the frontend's menu in the headset (m64p_vr.h 1.1, 1.2)
 struct m64p_vr_menu_hand_v1
 {
     uint32_t tracked;
@@ -48,6 +48,16 @@ struct m64p_vr_menu_frame_v1
     uint32_t pick_in_picture;
     int64_t time_ns;
     m64p_vr_menu_hand_v1 hand[2];
+    // 1.2, when size covers them
+    struct
+    {
+        float stick[2][2];
+        float trigger[2];
+        float grip[2];
+        uint32_t buttons;
+        uint32_t readable;
+    } inputs;
+    uint32_t capture;
 };
 typedef void (*ptr_VR_MenuCallback)(void* context, const m64p_vr_menu_frame_v1* frame);
 typedef m64p_error (*ptr_VR_MenuSetCallback)(ptr_VR_MenuCallback callback, void* context);
@@ -55,6 +65,7 @@ typedef m64p_error (*ptr_VR_MenuSetOpen)(int open);
 typedef m64p_error (*ptr_VR_MenuSetPick)(int armed);
 typedef m64p_error (*ptr_VR_MenuShowToast)(unsigned int ms);
 typedef m64p_error (*ptr_VR_MenuPulse)(int hand, float amplitude, unsigned int ms);
+typedef m64p_error (*ptr_VR_MenuSetCapture)(int on);
 
 // the core's agent functions (api/m64p_agent.h), for the Agent Server
 typedef void (*ptr_Agent_Tick)(void* context, int point);
@@ -294,6 +305,7 @@ class CoreApi
     ptr_VR_MenuSetPick VRMenuSetPick;
     ptr_VR_MenuShowToast VRMenuShowToast;
     ptr_VR_MenuPulse VRMenuPulse;
+    ptr_VR_MenuSetCapture VRMenuSetCapture; // 1.2
 
   // optional: a core without them has no agent support
     ptr_Agent_SetTick AgentSetTick;
