@@ -38,8 +38,9 @@ void SectionHeader(const char* text);
 // the wrapped tooltip of the last item (shown while it is disabled too)
 void ItemTooltip(const char* text);
 
-// Starts a row: the label (and its tooltip), then the cursor at the control column
-void BeginRow(const char* label, const char* tooltip);
+// Starts a row: the label (in `labelColor` when given, and its tooltip), then the cursor at the
+// control column
+void BeginRow(const char* label, const char* tooltip, const ImVec4* labelColor = nullptr);
 // width left for the control on the current row
 float ControlWidth();
 

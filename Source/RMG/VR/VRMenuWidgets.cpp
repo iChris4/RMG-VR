@@ -91,10 +91,17 @@ void ItemTooltip(const char* text)
     }
 }
 
-void BeginRow(const char* label, const char* tooltip)
+void BeginRow(const char* label, const char* tooltip, const ImVec4* labelColor)
 {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
+    if (labelColor != nullptr)
+    {
+        ImGui::TextColored(*labelColor, "%s", label);
+    }
+    else
+    {
+        ImGui::TextUnformatted(label);
+    }
     ItemTooltip(tooltip);
     ImGui::SameLine(LabelColumnWidth());
 }

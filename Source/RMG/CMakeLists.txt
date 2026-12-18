@@ -80,6 +80,7 @@ set(RMG_SOURCES
     VR/ElementSelector.cpp
     VR/VRMenu.cpp
     VR/VRMenuTabControllers.cpp
+    VR/VRMenuTabGraphics.cpp
     VR/VRMenuTabMain.cpp
     VR/VRMenuTabSavestates.cpp
     VR/VRMenuWidgets.cpp

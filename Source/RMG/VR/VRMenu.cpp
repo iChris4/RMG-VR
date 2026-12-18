@@ -374,8 +374,8 @@ void Menu::SetHostActions(HostActions actions)
 bool Menu::RequestTab(const std::string& name)
 {
     static const std::pair<const char*, Tab> tabs[] = {
-        {"main", Tab::Main},           {"vr", Tab::Settings},          {"elements", Tab::Elements},
-        {"controllers", Tab::Controllers}, {"savestates", Tab::Savestates},
+        {"main", Tab::Main},           {"vr", Tab::Settings},          {"graphics", Tab::Graphics},
+        {"elements", Tab::Elements},   {"controllers", Tab::Controllers}, {"savestates", Tab::Savestates},
     };
     std::string lower = name;
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -488,6 +488,7 @@ void Menu::OnFrame(const CoreVRMenuFrame& frame)
     TakeControls();
     TakeStateFiles();
     UpdateStateJob();
+    UpdateGraphics();
     if (m_capturePhase != CapturePhase::Off)
     {
         UpdateCapture(frame);
@@ -568,6 +569,14 @@ void Menu::BeginSession()
     }
     m_seenScreenshots = s_screenshots;
 
+    // the Graphics tab reads GLideN64's settings when it shows
+    m_haveGraphics = false;
+    m_graphics.clear();
+    m_graphicsTarget = -1;
+    m_graphicsWaiting = false;
+    m_graphicsChange.clear();
+    m_gammaDue = false;
+
     // the Controllers and Savestates tabs' settings and files
     m_haveControls = false;
     m_files = StateFiles();
@@ -614,6 +623,12 @@ void Menu::EndSession()
     m_jobKind = StateJobKind::None;
     m_jobStep = StateStep::Idle;
     m_haveInputs = false;
+    m_haveGraphics = false;
+    m_graphics.clear();
+    m_graphicsTarget = -1;
+    m_graphicsWaiting = false;
+    m_graphicsChange.clear();
+    m_gammaDue = false;
 }
 
 // The video plugin's picker: the menu shows its notices (no text in the eyes), and its numpad key
@@ -729,6 +744,7 @@ void Menu::OnClose()
     }
     MenuWidgets::ResetConfirm();
     SaveConfig();
+    FlushGamma();
     // the highlight the menu turned on goes off (unless the VR Elements window shows it)
     ElementSelector::Get().ReleaseOnEmuThread();
     CoreAddCallbackMessage(CoreDebugMessageType::Info, "VR menu closed");
@@ -1239,6 +1255,7 @@ void Menu::DrawPanel(const CoreVRMenuFrame& frame)
         };
         const ImGuiTabItemFlags mainFlags = flags(Tab::Main);
         const ImGuiTabItemFlags settingsFlags = flags(Tab::Settings);
+        const ImGuiTabItemFlags graphicsFlags = flags(Tab::Graphics);
         const ImGuiTabItemFlags elementsFlags = flags(Tab::Elements);
         const ImGuiTabItemFlags controllersFlags = flags(Tab::Controllers);
         const ImGuiTabItemFlags savestatesFlags = flags(Tab::Savestates);
@@ -1254,6 +1271,13 @@ void Menu::DrawPanel(const CoreVRMenuFrame& frame)
         {
             ImGui::BeginChild("##settings", {0.0f, -footerHeight});
             DrawSettingsTab();
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Graphics", nullptr, graphicsFlags))
+        {
+            ImGui::BeginChild("##graphics", {0.0f, -footerHeight});
+            DrawGraphicsTab();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }

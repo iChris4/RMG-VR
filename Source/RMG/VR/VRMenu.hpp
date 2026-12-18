@@ -14,7 +14,8 @@
 // places in front of the user and operates with the VR controllers' laser pointers (the left
 // stick's click opens and closes it, as does the numpad's picker key), and a toast for the video
 // plugin's notices while it is closed. Its tabs: Main (pause, fast forward, screenshot, reset,
-// exit: MainWindow's actions), VR (the game's VR settings), Elements (the element picker of the VR
+// exit: MainWindow's actions), VR (the game's VR settings), Graphics (GLideN64's settings that apply
+// while a game runs, saved for all games or this game), Elements (the element picker of the VR
 // Elements window, ElementSelector), Controllers (the VR controllers' mapping, [VR] Map*) and
 // Savestates (slots 0-9, and undoing the last load or save). The tabs' code is in VRMenuTab*.cpp.
 //
@@ -64,7 +65,8 @@ class Menu
     };
     void SetHostActions(HostActions actions);
 
-    // The tab to show when the menu next draws (Main, VR, Elements, Controllers, Savestates; any case);
+    // The tab to show when the menu next draws (Main, VR, Graphics, Elements, Controllers, Savestates;
+    // any case);
     // false when there is none of that name. Any thread.
     bool RequestTab(const std::string& name);
 
@@ -83,6 +85,7 @@ class Menu
         None,
         Main,
         Settings,
+        Graphics,
         Elements,
         Controllers,
         Savestates,
@@ -190,6 +193,17 @@ class Menu
     void EndCapture(const std::string& status);
     std::string BindingText(const std::string& binding) const;
     const char* MenuToggleName() const;
+
+    // Graphics tab (VRMenuTabGraphics.cpp)
+    void DrawGraphicsTab();
+    void RefreshGraphics();
+    const vragent_graphics_setting* GraphicsSetting(const char* key) const;
+    // sets keys for the chosen target ("Save settings for"); `text` describes the change for its result,
+    // `gameValue` this game's own value, which stays in use when the change is for all games
+    void SetGraphics(const std::vector<std::pair<const char*, float>>& changes, const std::string& text,
+                     const std::string& gameValue = {});
+    void FlushGamma();
+    void UpdateGraphics();
 
     // Savestates tab (VRMenuTabSavestates.cpp)
     void DrawSavestatesTab();
@@ -300,6 +314,19 @@ class Menu
     std::atomic<int> m_captureShown{-1}; // row * 4 + phase while binding, for CaptureText
     CoreVRMenuInputs m_inputs;
     bool m_haveInputs = false;
+
+    // Graphics tab: GLideN64's settings as last read
+    bool m_haveGraphics = false;
+    vragent_graphics_info m_graphicsInfo{};
+    std::vector<vragent_graphics_setting> m_graphics;
+    std::chrono::steady_clock::time_point m_graphicsRead{};
+    int m_graphicsTarget = -1;      // VRAGENT_GRAPHICS_ALL_GAMES or _THIS_GAME; -1 until the first read
+    uint32_t m_graphicsRestarts = 0; // GLideN64's restarts seen
+    bool m_graphicsWaiting = false;  // a change not applied yet
+    std::string m_graphicsChange;    // the last change, for its result once applied
+    bool m_gammaDue = false;         // the gamma slider's value, set once it stops moving
+    float m_gammaLevel = 2.0f;
+    std::chrono::steady_clock::time_point m_gammaEdited{};
 
     // Savestates tab
     StateFiles m_files;
