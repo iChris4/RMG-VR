@@ -16,8 +16,10 @@
  * 3: rules on the depth compare (vragent_rule.depth, VRAgent_SetRuleEx)
  * 4: the element picker for a frontend's windows and menus: the last frame's
  *    elements, the picker's state, the user's rules, the game's settings,
- *    texture thumbnails and point picks */
-#define VRAGENT_VERSION 4
+ *    texture thumbnails and point picks
+ * 5: GLideN64's graphics settings for a frontend's menu (VRAgent_GetGraphics,
+ *    VRAgent_SetGraphics) */
+#define VRAGENT_VERSION 5
 
 /* vr::ElementKind */
 enum {
@@ -363,5 +365,59 @@ typedef int (*ptr_VRAgent_GetTexture)(uint64_t texture, uint32_t max_size, vrage
 typedef int (*ptr_VRAgent_Pick)(int eye, float u, float v);
 /* The last pick, and up to `max` of its draws, top first. Returns the number copied. */
 typedef int (*ptr_VRAgent_GetPick)(vragent_pick *pick, vragent_pick_draw *draws, uint32_t max);
+
+/* ------------------------------------------------------------------ version 5 */
+
+/* GLideN64's settings that apply while a game runs (VRGraphics.h), for a frontend's menu. A change is
+ * applied at the first VI 0.3 s after the last one (GLideN64 rebuilds its frame buffers, textures and
+ * shaders, as after its settings window), so it waits while emulation is paused. */
+
+/* VRAgent_SetGraphics's target: where the change is saved */
+enum {
+	VRAGENT_GRAPHICS_NOT_SAVED = 0,  /* applied only (tests) */
+	VRAGENT_GRAPHICS_ALL_GAMES,      /* the key in GLideN64.ini's current profile */
+	VRAGENT_GRAPHICS_THIS_GAME       /* the key in the game's section of the user's GLideN64.custom.ini
+	                                    (turning "Use per-game settings" on); the all-games value removes it */
+};
+
+/* vragent_graphics_info.game_section: where this game's own settings are */
+enum {
+	VRAGENT_GRAPHICS_SECTION_NONE = 0,
+	VRAGENT_GRAPHICS_SECTION_USER,   /* the user's GLideN64.custom.ini */
+	VRAGENT_GRAPHICS_SECTION_SHARED  /* the shared one (GLideN64's per-game fixes) */
+};
+
+typedef struct {
+	uint32_t size;               /* sizeof(vragent_graphics_info), set by the caller */
+	int32_t per_game;            /* "Use per-game settings" (generalEmulation/enableCustomSettings) */
+	int32_t game_section;        /* VRAGENT_GRAPHICS_SECTION_* */
+	char game[64];               /* the section's name: the ROM's, as GLideN64 makes it */
+	uint32_t max_msaa;           /* the GPU's limits */
+	uint32_t max_anisotropy;
+	uint32_t pending;            /* keys changed and not applied yet */
+	uint32_t restarts;           /* GLideN64 restarts for changes in this session */
+	uint32_t last_restart_ms;    /* the last one's time */
+} vragent_graphics_info;
+
+typedef struct {
+	char key[64];                /* as in GLideN64.ini: "frameBufferEmulation/nativeResFactor" */
+	int32_t is_float;            /* else a whole number */
+	float value;                 /* in use (with what VR forces), or the change waiting to be applied */
+	float global;                /* all games' (GLideN64.ini, else GLideN64's default) */
+	float game;                  /* this game's section's, when has_game */
+	int32_t has_game;            /* this game's section sets it (and per_game is on) */
+	float min, max;
+} vragent_graphics_setting;
+
+/* The settings info and up to `max` of the keys. Returns how many keys there are. */
+typedef int (*ptr_VRAgent_GetGraphics)(vragent_graphics_info *info, vragent_graphics_setting *settings, uint32_t max);
+/* VRAgent_SetGraphics: saved for all games and not applied, as this game's section sets the key (its
+ * value stays in use in this game, as with GLideN64's settings window) */
+#define VRAGENT_GRAPHICS_SAVED_ONLY 1
+
+/* Changes a key (VRAGENT_GRAPHICS_* target). Returns 0, VRAGENT_GRAPHICS_SAVED_ONLY, or
+ * VRAGENT_ERROR_STATE: no game; VRAGENT_ERROR_IO: the file could not be written (the log says why), the
+ * change applied all the same unless this game's value wins. */
+typedef int (*ptr_VRAgent_SetGraphics)(const char *key, float value, int target);
 
 #endif /* VR_AGENT_API_H */

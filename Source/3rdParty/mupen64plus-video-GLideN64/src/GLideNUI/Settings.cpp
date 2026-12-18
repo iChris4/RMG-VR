@@ -11,6 +11,7 @@
 #include "../Config.h"
 
 #include "Settings.h"
+#include "VRSettings.h"
 
 static const char * strIniFileName = "GLideN64.ini";
 static const char * strDefaultIniFileName = "GLideN64.default.ini";
@@ -634,4 +635,128 @@ void removeProfile(const QString & _strIniFolder, const QString & _strProfile)
 {
 	QSettings settings(_strIniFolder + "/" + strIniFileName, QSettings::IniFormat);
 	settings.remove(_strProfile);
+}
+
+// ---------------------------------------------------------------- VR (VRSettings.h)
+
+namespace vr_settings_file {
+
+static
+void _readGroup(QSettings & _settings, const QString & _group, std::map<std::string, double> & _out)
+{
+	_settings.beginGroup(_group);
+	const QStringList keys = _settings.allKeys();
+	for (const QString & key : keys) {
+		bool ok = false;
+		const double value = _settings.value(key).toDouble(&ok);
+		if (ok)
+			_out[key.toStdString()] = value;
+	}
+	_settings.endGroup();
+}
+
+static
+std::string _status(const QSettings & _settings)
+{
+	return _settings.status() == QSettings::AccessError ? "cannot write " + _settings.fileName().toStdString()
+		: "bad format in " + _settings.fileName().toStdString();
+}
+
+void read(const wchar_t * _iniFolder, const wchar_t * _sharedFolder, const char * _romName, Values & _values)
+{
+	_values = Values();
+	const QString iniFolder = QString::fromWCharArray(_iniFolder);
+	const QString sharedFolder = QString::fromWCharArray(_sharedFolder);
+	const QString userIni = iniFolder + "/" + strIniFileName;
+	_values.userFile = QFile::exists(userIni);
+	{
+		// as loadSettings: the shared file while the user has none
+		QSettings settings(_values.userFile ? userIni : sharedFolder + "/" + strIniFileName, QSettings::IniFormat);
+		const QString profile = settings.value("profile", strUserProfile).toString();
+		_readGroup(settings, profile, _values.global);
+	}
+	if (_romName == nullptr || _romName[0] == '\0')
+		return;
+	const QString romName = _getRomName(_romName);
+	_values.gameGroup = romName.toStdString();
+	// as loadCustomRomSettings: the user's section, else the shared one
+	QSettings user(iniFolder + "/" + strCustomSettingsFileName, QSettings::IniFormat);
+	if (user.childGroups().indexOf(romName) >= 0) {
+		_values.gameSection = 1;
+		_readGroup(user, romName, _values.game);
+		return;
+	}
+	QSettings shared(sharedFolder + "/" + strCustomSettingsFileName, QSettings::IniFormat);
+	if (shared.childGroups().indexOf(romName) >= 0) {
+		_values.gameSection = 2;
+		_readGroup(shared, romName, _values.game);
+	}
+}
+
+bool write(const wchar_t * _iniFolder, const wchar_t * _sharedFolder, const char * _romName, const char * _key,
+	double _value, bool _isFloat, bool _remove, std::string & _error)
+{
+	const QString iniFolder = QString::fromWCharArray(_iniFolder);
+	const QString sharedFolder = QString::fromWCharArray(_sharedFolder);
+	const QString key = QString::fromLatin1(_key);
+	const QVariant value = _isFloat ? QVariant(_value) : QVariant(static_cast<int>(_value < 0.0 ? _value - 0.5 : _value + 0.5));
+
+	if (_romName == nullptr) {
+		const QString userIni = iniFolder + "/" + strIniFileName;
+		bool fresh = false;
+		if (!QFile::exists(userIni)) {
+			// GLideN64 reads the shared file while the user has none: start from it
+			const QString sharedIni = sharedFolder + "/" + strIniFileName;
+			if (QFile::exists(sharedIni)) {
+				if (!QFile::copy(sharedIni, userIni)) {
+					_error = "cannot copy " + sharedIni.toStdString() + " to " + userIni.toStdString();
+					return false;
+				}
+			} else
+				fresh = true;
+		}
+		QSettings settings(userIni, QSettings::IniFormat);
+		const QString profile = settings.value("profile", strUserProfile).toString();
+		if (fresh) {
+			settings.setValue("version", CONFIG_VERSION_CURRENT);
+			settings.setValue("profile", profile);
+			settings.setValue(profile + "/version", CONFIG_VERSION_CURRENT);
+		}
+		if (_remove)
+			settings.remove(profile + "/" + key);
+		else
+			settings.setValue(profile + "/" + key, value);
+		settings.sync();
+		if (settings.status() != QSettings::NoError) {
+			_error = _status(settings);
+			return false;
+		}
+		return true;
+	}
+
+	const QString romName = _getRomName(_romName);
+	QSettings user(iniFolder + "/" + strCustomSettingsFileName, QSettings::IniFormat);
+	if (user.childGroups().indexOf(romName) < 0) {
+		// a user section replaces the shared one: start from it
+		QSettings shared(sharedFolder + "/" + strCustomSettingsFileName, QSettings::IniFormat);
+		if (shared.childGroups().indexOf(romName) >= 0) {
+			shared.beginGroup(romName);
+			const QStringList keys = shared.allKeys();
+			for (const QString & sharedKey : keys)
+				user.setValue(romName + "/" + sharedKey, shared.value(sharedKey));
+			shared.endGroup();
+		}
+	}
+	if (_remove)
+		user.remove(romName + "/" + key);
+	else
+		user.setValue(romName + "/" + key, value);
+	user.sync();
+	if (user.status() != QSettings::NoError) {
+		_error = _status(user);
+		return false;
+	}
+	return true;
+}
+
 }

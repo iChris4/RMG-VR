@@ -15,6 +15,7 @@
 #include "DebugDump.h"
 #include "osal_keys.h"
 #include "DisplayWindow.h"
+#include "VR/VRGraphics.h"
 #include "TextureFilterHandler.h"
 #include "GLideNHQ/TxFilterExport.h"
 #include <Graphics/Context.h>
@@ -257,6 +258,9 @@ void VI_UpdateScreen()
 		return;
 
 	perf.increaseVICount();
+	// VR menu: graphics settings changed while the game runs (a restart, as after the settings window)
+	if (vr::Graphics::get().applyPending())
+		return;
 	DisplayWindow & wnd = dwnd();
 	if (wnd.changeWindow())
 		return;

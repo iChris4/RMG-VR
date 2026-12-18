@@ -77,6 +77,7 @@ set(GLideN64_SOURCES
   VR/VRAgent.cpp
   VR/VRBackground.cpp
   VR/VRElements.cpp
+  VR/VRGraphics.cpp
   VR/VRKeys.cpp
   VR/VRPresenter.cpp
   VR/VRStereo.cpp

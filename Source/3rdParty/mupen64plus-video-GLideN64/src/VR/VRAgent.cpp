@@ -14,6 +14,7 @@
 #include "Graphics/Parameters.h"
 #include "Graphics/PixelBuffer.h"
 #include "Graphics/ShaderProgram.h"
+#include "VR/VRGraphics.h"
 #include "VR/VRStereo.h"
 
 using namespace graphics;
@@ -1223,6 +1224,24 @@ EXPORT int CALL VRAgent_GetPick(vragent_pick * _pick, vragent_pick_draw * _draws
 	std::memset(_pick, 0, sizeof(vragent_pick));
 	_pick->size = size;
 	return vr::Agent::get().pickResult(*_pick, _draws, _max);
+}
+
+EXPORT int CALL VRAgent_GetGraphics(vragent_graphics_info * _info, vragent_graphics_setting * _settings,
+	uint32_t _max)
+{
+	if (_info == nullptr || _info->size < sizeof(vragent_graphics_info) || (_settings == nullptr && _max != 0))
+		return VRAGENT_ERROR_INPUT;
+	const uint32_t size = _info->size;
+	std::memset(_info, 0, sizeof(vragent_graphics_info));
+	_info->size = size;
+	return vr::Graphics::get().list(*_info, _settings, _max);
+}
+
+EXPORT int CALL VRAgent_SetGraphics(const char * _key, float _value, int _target)
+{
+	if (_key == nullptr)
+		return VRAGENT_ERROR_INPUT;
+	return vr::Graphics::get().set(_key, _value, _target);
 }
 
 } // extern "C"

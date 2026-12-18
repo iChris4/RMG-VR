@@ -3,6 +3,7 @@
 #include "../GLideN64.h"
 #include "../Config.h"
 #include "../VR/VRCoreApi.h"
+#include "../VR/VRGraphics.h"
 #include <DisplayWindow.h>
 #include <cctype>
 #include <cstring>
@@ -229,6 +230,8 @@ m64p_error PluginAPI::PluginStartup(m64p_dynlib_handle _CoreLibHandle, void* Con
 m64p_error PluginAPI::PluginConfig(void* parent)
 {
 	Config_DoConfig(parent);
+	// the VR menu's Graphics tab shows the saved values again
+	vr::Graphics::get().filesChanged();
 	return M64ERR_SUCCESS;
 }
 #endif // M64P_GLIDENUI
