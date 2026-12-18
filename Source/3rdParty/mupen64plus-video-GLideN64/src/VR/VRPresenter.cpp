@@ -22,6 +22,7 @@
 #include "VR/VRAgent.h"
 #include "VR/VRBackground.h"
 #include "VR/VRElements.h"
+#include "VR/VRGraphics.h"
 
 using namespace graphics;
 
@@ -84,6 +85,7 @@ void Presenter::start()
 
 	m_session = true;
 	Elements::get().startGame(RSP.romname);
+	Graphics::get().gameStarted();
 	m_haveFrame = false;
 	m_needLock = true;
 	m_presentsSinceLock = 0;
