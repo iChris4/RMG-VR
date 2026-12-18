@@ -76,6 +76,7 @@ bool CoreApi::Hook(m64p_dynlib_handle handle)
     this->VRMenuSetPick = reinterpret_cast<ptr_VR_MenuSetPick>(CoreGetLibrarySymbol(handle, "VR_MenuSetPick"));
     this->VRMenuShowToast = reinterpret_cast<ptr_VR_MenuShowToast>(CoreGetLibrarySymbol(handle, "VR_MenuShowToast"));
     this->VRMenuPulse = reinterpret_cast<ptr_VR_MenuPulse>(CoreGetLibrarySymbol(handle, "VR_MenuPulse"));
+    this->VRMenuSetCapture = reinterpret_cast<ptr_VR_MenuSetCapture>(CoreGetLibrarySymbol(handle, "VR_MenuSetCapture"));
     this->AgentSetVRAim = reinterpret_cast<ptr_Agent_SetVRAim>(CoreGetLibrarySymbol(handle, "Agent_SetVRAim"));
     this->AgentGetVRMenu = reinterpret_cast<ptr_Agent_GetVRMenu>(CoreGetLibrarySymbol(handle, "Agent_GetVRMenu"));
     this->AgentReadVRMenu = reinterpret_cast<ptr_Agent_ReadVRMenu>(CoreGetLibrarySymbol(handle, "Agent_ReadVRMenu"));
@@ -137,6 +138,7 @@ bool CoreApi::Unhook(void)
     this->VRMenuSetPick = nullptr;
     this->VRMenuShowToast = nullptr;
     this->VRMenuPulse = nullptr;
+    this->VRMenuSetCapture = nullptr;
     this->AgentSetVRAim = nullptr;
     this->AgentGetVRMenu = nullptr;
     this->AgentReadVRMenu = nullptr;

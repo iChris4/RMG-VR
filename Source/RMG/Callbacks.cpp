@@ -9,6 +9,7 @@
  */
 #include "Callbacks.hpp"
 #include "Agent/Frontend.hpp"
+#include "VR/VRMenu.hpp"
 
 #include <RMG-Core/Settings.hpp>
 
@@ -115,8 +116,9 @@ void CoreCallbacks::coreStateCallback(CoreStateCallbackType type, int value)
         return;
     }
 
-    // the agent server waits for savestate loads and saves
+    // the agent server and the VR menu wait for savestate loads and saves
     Agent::OnCoreStateChanged(static_cast<int>(type), value);
+    VR::Menu::OnCoreStateChanged(type, value);
 
     emit l_CoreCallbacks->OnCoreStateCallback(type, value);
 }

@@ -439,6 +439,54 @@ static l_Setting get_setting(SettingsID settingId)
     case SettingsID::VR_ControllerRumble:
         setting = {"VR", "ControllerRumble", 0.8f, "Vibration of the VR controllers when the game runs the rumble pak (chosen in the input plugin), 0 to 1; 0 = off"};
         break;
+    case SettingsID::VR_LeftHanded:
+        setting = {"VR", "LeftHanded", false, "Swap the VR controllers' hands for the game (the Map* keys stay named for a right-handed player); the right thumbstick's click then opens the VR menu"};
+        break;
+    case SettingsID::VR_MapA:
+        setting = {"VR", "MapA", std::string("A"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapB:
+        setting = {"VR", "MapB", std::string("B"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapZ:
+        setting = {"VR", "MapZ", std::string("LeftTrigger"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapL:
+        setting = {"VR", "MapL", std::string("LeftGrip"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapR:
+        setting = {"VR", "MapR", std::string("RightTrigger"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapStart:
+        setting = {"VR", "MapStart", std::string("Menu"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded). Start's input also recentres the view when held"};
+        break;
+    case SettingsID::VR_MapCUp:
+        setting = {"VR", "MapCUp", std::string("RightStickUp"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapCDown:
+        setting = {"VR", "MapCDown", std::string("RightStickDown"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapCLeft:
+        setting = {"VR", "MapCLeft", std::string("RightStickLeft"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapCRight:
+        setting = {"VR", "MapCRight", std::string("RightStickRight"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapDUp:
+        setting = {"VR", "MapDUp", std::string("RightGrip+RightStickUp"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapDDown:
+        setting = {"VR", "MapDDown", std::string("RightGrip+RightStickDown"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapDLeft:
+        setting = {"VR", "MapDLeft", std::string("RightGrip+RightStickLeft"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapDRight:
+        setting = {"VR", "MapDRight", std::string("RightGrip+RightStickRight"), "VR input that plays this N64 button: A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp (Down, Left, Right), RightStickUp (...), or two held together as Modifier+Input (RightGrip+RightStickUp); empty = none. Named for a right-handed player (see LeftHanded)"};
+        break;
+    case SettingsID::VR_MapStick:
+        setting = {"VR", "MapStick", std::string("LeftStick"), "VR thumbstick that plays the N64 analog stick: LeftStick or RightStick; empty = none"};
+        break;
 
     case SettingsID::Agent_Enabled:
         setting = {SETTING_SECTION_GUI, "AgentServer", false};

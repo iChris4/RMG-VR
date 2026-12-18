@@ -11,6 +11,7 @@
 #include "VRMenuWidgets.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
 #include <cstdarg>
@@ -29,8 +30,11 @@
 
 #include <RMG-Core/Callback.hpp>
 #include <RMG-Core/Directories.hpp>
+#include <RMG-Core/Emulation.hpp>
+#include <RMG-Core/RomHeader.hpp>
 #include <RMG-Core/RomSettings.hpp>
 #include <RMG-Core/Settings.hpp>
+#include <RMG-Core/SpeedLimiter.hpp>
 
 #ifndef GL_FRAMEBUFFER_SRGB
 #define GL_FRAMEBUFFER_SRGB 0x8DB9
@@ -350,10 +354,60 @@ void DrawRing(ImDrawList* list)
 }
 } // namespace
 
+std::atomic<uint32_t> Menu::s_saves{0};
+std::atomic<uint32_t> Menu::s_loads{0};
+std::atomic<int> Menu::s_saveResult{0};
+std::atomic<int> Menu::s_loadResult{0};
+std::atomic<uint32_t> Menu::s_screenshots{0};
+
 Menu& Menu::Get()
 {
     static Menu menu;
     return menu;
+}
+
+void Menu::SetHostActions(HostActions actions)
+{
+    m_host = std::move(actions);
+}
+
+bool Menu::RequestTab(const std::string& name)
+{
+    static const std::pair<const char*, Tab> tabs[] = {
+        {"main", Tab::Main},           {"vr", Tab::Settings},          {"elements", Tab::Elements},
+        {"controllers", Tab::Controllers}, {"savestates", Tab::Savestates},
+    };
+    std::string lower = name;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const auto& [tabName, tab] : tabs)
+    {
+        if (lower == tabName)
+        {
+            m_tabRequest = static_cast<int>(tab);
+            return true;
+        }
+    }
+    return false;
+}
+
+void Menu::OnCoreStateChanged(CoreStateCallbackType type, int value)
+{
+    switch (type)
+    {
+    case CoreStateCallbackType::SaveStateSaved:
+        s_saveResult = value;
+        ++s_saves;
+        break;
+    case CoreStateCallbackType::SaveStateLoaded:
+        s_loadResult = value;
+        ++s_loads;
+        break;
+    case CoreStateCallbackType::ScreenshotCaptured:
+        ++s_screenshots;
+        break;
+    default:
+        break;
+    }
 }
 
 void Menu::Register()
@@ -421,9 +475,27 @@ void Menu::OnFrame(const CoreVRMenuFrame& frame)
         m_lastPoll = now;
         PollPlugin();
     }
-    if (m_configSaveDue && now - m_settingsEdited >= CONFIG_SAVE_DELAY)
+    if (m_configSaveDue && now - m_configEdited >= CONFIG_SAVE_DELAY)
     {
         SaveConfig();
+    }
+    if (const int tab = m_tabRequest.exchange(0); tab != 0)
+    {
+        m_requestTab = static_cast<Tab>(tab);
+    }
+    m_haveInputs = frame.haveInputs;
+    m_inputs = frame.inputs;
+    TakeControls();
+    TakeStateFiles();
+    UpdateStateJob();
+    if (m_capturePhase != CapturePhase::Off)
+    {
+        UpdateCapture(frame);
+    }
+    if (const uint32_t screenshots = s_screenshots; screenshots != m_seenScreenshots)
+    {
+        m_seenScreenshots = screenshots;
+        ShowResult("Screenshot saved");
     }
 
     if (frame.open && (!m_open || frame.openSerial != m_openSerial))
@@ -442,6 +514,8 @@ void Menu::OnFrame(const CoreVRMenuFrame& frame)
 
     if (m_open)
     {
+        m_paused = CoreIsEmulationPaused();
+        m_speedLimited = CoreIsSpeedLimiterEnabled();
         ElementSelector& selector = ElementSelector::Get();
         selector.Update();
         const std::string error = m_state.error;
@@ -471,11 +545,34 @@ void Menu::BeginSession()
 
     // the game's own settings section, for its flat mode and camera
     m_gameSection.clear();
+    m_gameTitle.clear();
+    m_gameId.clear();
     CoreRomSettings settings;
     if (CoreGetCurrentRomSettings(settings))
     {
         m_gameSection = settings.MD5;
+        m_gameTitle = settings.GoodName;
     }
+    CoreRomHeader header;
+    if (CoreGetCurrentRomHeader(header))
+    {
+        if (m_gameTitle.empty())
+        {
+            m_gameTitle = header.Name;
+        }
+        m_gameId = header.GameID;
+        if (!header.Region.empty())
+        {
+            m_gameId += m_gameId.empty() ? header.Region : "  " + header.Region;
+        }
+    }
+    m_seenScreenshots = s_screenshots;
+
+    // the Controllers and Savestates tabs' settings and files
+    m_haveControls = false;
+    m_files = StateFiles();
+    RequestControls();
+    RequestStateFiles();
 }
 
 void Menu::EndSession()
@@ -509,6 +606,14 @@ void Menu::EndSession()
     m_state = SelectorState();
     m_lastFrameNs = 0;
     m_mouseDown = false;
+    if (m_capturePhase != CapturePhase::Off)
+    {
+        m_capturePhase = CapturePhase::Off;
+        m_captureRow = -1;
+    }
+    m_jobKind = StateJobKind::None;
+    m_jobStep = StateStep::Idle;
+    m_haveInputs = false;
 }
 
 // The video plugin's picker: the menu shows its notices (no text in the eyes), and its numpad key
@@ -593,6 +698,11 @@ void Menu::OnOpen(const CoreVRMenuFrame& frame)
     m_seenPicks = frame.picks;
     m_showPick = false;
     m_pickRequested = false;
+    MenuWidgets::ResetConfirm();
+    m_paused = CoreIsEmulationPaused();
+    m_speedLimited = CoreIsSpeedLimiterEnabled();
+    RequestControls();
+    RequestStateFiles();
 
     // the picked element shows in the headset while the menu is open
     ElementSelector& selector = ElementSelector::Get();
@@ -613,6 +723,11 @@ void Menu::OnClose()
     }
     m_showPick = false;
     m_pickRequested = false;
+    if (m_capturePhase != CapturePhase::Off)
+    {
+        EndCapture("");
+    }
+    MenuWidgets::ResetConfirm();
     SaveConfig();
     // the highlight the menu turned on goes off (unless the VR Elements window shows it)
     ElementSelector::Get().ReleaseOnEmuThread();
@@ -1110,16 +1225,28 @@ void Menu::DrawPanel(const CoreVRMenuFrame& frame)
         CoreVRMenuSetOpen(false);
     }
 
+    // while an input is bound, the menu takes no clicks: nothing else changes meanwhile
+    const bool capturing = m_capturePhase != CapturePhase::Off;
     if (ImGui::BeginTabBar("##tabs"))
     {
         const float footerHeight = ImGui::GetFrameHeightWithSpacing() + style.ItemSpacing.y;
-        const ImGuiTabItemFlags elementsFlags = m_requestTab == Tab::Elements ? ImGuiTabItemFlags_SetSelected : 0;
-        const ImGuiTabItemFlags settingsFlags = m_requestTab == Tab::Settings ? ImGuiTabItemFlags_SetSelected : 0;
+        const auto flags = [this, capturing](Tab tab) {
+            if (capturing)
+            {
+                return tab == Tab::Controllers ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+            }
+            return m_requestTab == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+        };
+        const ImGuiTabItemFlags mainFlags = flags(Tab::Main);
+        const ImGuiTabItemFlags settingsFlags = flags(Tab::Settings);
+        const ImGuiTabItemFlags elementsFlags = flags(Tab::Elements);
+        const ImGuiTabItemFlags controllersFlags = flags(Tab::Controllers);
+        const ImGuiTabItemFlags savestatesFlags = flags(Tab::Savestates);
         m_requestTab = Tab::None;
-        if (ImGui::BeginTabItem("Elements", nullptr, elementsFlags))
+        if (ImGui::BeginTabItem("Main", nullptr, mainFlags))
         {
-            ImGui::BeginChild("##elements", {0.0f, -footerHeight});
-            DrawElementsTab(frame);
+            ImGui::BeginChild("##main", {0.0f, -footerHeight});
+            DrawMainTab();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -1130,6 +1257,27 @@ void Menu::DrawPanel(const CoreVRMenuFrame& frame)
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Elements", nullptr, elementsFlags))
+        {
+            ImGui::BeginChild("##elements", {0.0f, -footerHeight});
+            DrawElementsTab(frame);
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Controllers", nullptr, controllersFlags))
+        {
+            ImGui::BeginChild("##controllers", {0.0f, -footerHeight});
+            DrawControllersTab();
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Savestates", nullptr, savestatesFlags))
+        {
+            ImGui::BeginChild("##savestates", {0.0f, -footerHeight});
+            DrawSavestatesTab();
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
 
@@ -1137,7 +1285,11 @@ void Menu::DrawPanel(const CoreVRMenuFrame& frame)
     ImGui::Separator();
     ImGui::AlignTextToFramePadding();
     const auto now = std::chrono::steady_clock::now();
-    if (now < m_statusUntil && !m_status.empty())
+    if (capturing)
+    {
+        ImGui::TextColored(PICK_COLOR, "%s: cancel", MenuToggleName());
+    }
+    else if (now < m_statusUntil && !m_status.empty())
     {
         const bool error = !m_state.error.empty() && m_status == m_state.error;
         if (error)
@@ -1159,7 +1311,7 @@ void Menu::DrawPanel(const CoreVRMenuFrame& frame)
     }
     else
     {
-        ImGui::TextDisabled("Trigger: select    Thumbstick: scroll    Left stick click: close");
+        ImGui::TextDisabled("Trigger: select    Thumbstick: scroll    %s: close", MenuToggleName());
     }
 
     ImGui::End();
@@ -1819,6 +1971,7 @@ void Menu::ApplyPluginSettings()
 void Menu::ApplyGameSetting(int which)
 {
     m_settingsEdited = std::chrono::steady_clock::now();
+    m_configEdited = m_settingsEdited;
     if (m_gameSection.empty())
     {
         SetStatus("The game has no settings section: its mode and camera can't change here.");
@@ -1879,5 +2032,12 @@ void Menu::SaveConfig()
     }
     m_configSaveDue = false;
     QMetaObject::invokeMethod(QCoreApplication::instance(), [] { CoreSettingsSave(); }, Qt::QueuedConnection);
+}
+
+// A result in the footer while the menu is open, and in the toast once it is closed
+void Menu::ShowResult(const std::string& text)
+{
+    SetStatus(text);
+    ShowNotice(text, static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(STATUS_TIME).count()));
 }
 } // namespace VR

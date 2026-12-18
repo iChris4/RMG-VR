@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace VR::MenuWidgets
 {
@@ -19,6 +20,28 @@ namespace
 constexpr ImVec4 CHOSEN_COLOR{0.20f, 0.45f, 0.80f, 1.0f};
 constexpr ImVec4 CHOSEN_HOVERED_COLOR{0.26f, 0.53f, 0.90f, 1.0f};
 constexpr ImVec4 CHOSEN_ACTIVE_COLOR{0.30f, 0.60f, 0.98f, 1.0f};
+constexpr ImVec4 CONFIRM_COLOR{0.75f, 0.35f, 0.10f, 1.0f};
+constexpr ImVec4 CONFIRM_HOVERED_COLOR{0.90f, 0.45f, 0.15f, 1.0f};
+constexpr ImVec4 CONFIRM_ACTIVE_COLOR{0.98f, 0.52f, 0.20f, 1.0f};
+constexpr double CONFIRM_TIMEOUT = 4.0; // seconds
+
+// the button waiting for its second press, and until when
+ImGuiID l_confirmId = 0;
+double l_confirmUntil = 0.0;
+
+ImVec2 BigButtonSize()
+{
+    return {std::min(ImGui::GetFontSize() * 22.0f, ImGui::GetContentRegionAvail().x), ImGui::GetFrameHeight() * 1.6f};
+}
+
+void CenterNext(float width)
+{
+    const float x = (ImGui::GetContentRegionAvail().x - width) * 0.5f;
+    if (x > 0.0f)
+    {
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + x);
+    }
+}
 
 float LabelColumnWidth()
 {
@@ -198,5 +221,78 @@ bool ChoiceButton(const char* label, bool selected, const ImVec2& size)
         ImGui::PopStyleColor(3);
     }
     return pressed;
+}
+
+bool BigButton(const char* label)
+{
+    const ImVec2 size = BigButtonSize();
+    CenterNext(size.x);
+    return ImGui::Button(label, size);
+}
+
+void CenteredText(const std::string& text, bool disabled)
+{
+    const float wrap = ImGui::GetContentRegionAvail().x;
+    const ImVec2 size = ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap);
+    CenterNext(size.x);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + size.x + 1.0f);
+    if (disabled)
+    {
+        ImGui::TextDisabled("%s", text.c_str());
+    }
+    else
+    {
+        ImGui::TextUnformatted(text.c_str());
+    }
+    ImGui::PopTextWrapPos();
+}
+
+bool ConfirmButton(const char* id, const char* label, const char* confirmLabel, float width, bool big)
+{
+    ImGui::PushID(id);
+    const ImGuiID key = ImGui::GetID("##confirm");
+    const double now = ImGui::GetTime();
+    if (l_confirmId == key && now >= l_confirmUntil)
+    {
+        l_confirmId = 0;
+    }
+    const bool confirming = confirmLabel != nullptr && l_confirmId == key;
+    if (confirming)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, CONFIRM_COLOR);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, CONFIRM_HOVERED_COLOR);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, CONFIRM_ACTIVE_COLOR);
+    }
+    const std::string text = std::string(confirming ? confirmLabel : label) + "###button";
+    ImVec2 size{width, 0.0f};
+    if (big)
+    {
+        size = BigButtonSize();
+        CenterNext(size.x);
+    }
+    const bool pressed = ImGui::Button(text.c_str(), size);
+    if (confirming)
+    {
+        ImGui::PopStyleColor(3);
+    }
+    ImGui::PopID();
+
+    if (!pressed)
+    {
+        return false;
+    }
+    if (confirmLabel == nullptr || confirming)
+    {
+        l_confirmId = 0;
+        return true;
+    }
+    l_confirmId = key;
+    l_confirmUntil = now + CONFIRM_TIMEOUT;
+    return false;
+}
+
+void ResetConfirm()
+{
+    l_confirmId = 0;
 }
 } // namespace VR::MenuWidgets

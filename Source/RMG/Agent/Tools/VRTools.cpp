@@ -15,6 +15,7 @@
 #include "../LogBuffer.hpp"
 #include "../Server.hpp"
 #include "../ToolHelpers.hpp"
+#include "../../VR/VRMenu.hpp"
 
 #include <RMG-Core/Agent.hpp>
 #include <RMG-Core/Error.hpp>
@@ -65,6 +66,12 @@ struct VRSetting
     std::string_view description;
 };
 
+// the VR inputs a Map* key names (the core's src/vr/vr_config.c)
+#define MAP_INPUTS                                                                                                 \
+    "A, B, X, Y, Menu, RightStickClick, LeftTrigger, RightTrigger, LeftGrip, RightGrip, LeftStickUp/Down/Left/"   \
+    "Right, RightStickUp/Down/Left/Right, Modifier+Input held together (RightGrip+RightStickUp), or empty for "    \
+    "none."
+
 const std::vector<VRSetting>& Settings()
 {
     static const std::vector<VRSetting> settings = {
@@ -100,6 +107,39 @@ const std::vector<VRSetting>& Settings()
          "N64 controller the VR controllers play as, 1 to 4; 0 = not used."},
         {"ControllerRumble", false, SettingsID::VR_ControllerRumble, Kind::Float, 0, 1, {}, Applies::Live,
          "Vibration of the VR controllers when the game runs the rumble pak, 0 to 1; 0 = off."},
+        {"MapA", false, SettingsID::VR_MapA, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 A: " MAP_INPUTS},
+        {"MapB", false, SettingsID::VR_MapB, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 B: " MAP_INPUTS},
+        {"MapZ", false, SettingsID::VR_MapZ, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 Z: " MAP_INPUTS},
+        {"MapL", false, SettingsID::VR_MapL, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 L: " MAP_INPUTS},
+        {"MapR", false, SettingsID::VR_MapR, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 R: " MAP_INPUTS},
+        {"MapStart", false, SettingsID::VR_MapStart, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 Start (its input also recentres the view when held): " MAP_INPUTS},
+        {"MapCUp", false, SettingsID::VR_MapCUp, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 C up: " MAP_INPUTS},
+        {"MapCDown", false, SettingsID::VR_MapCDown, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 C down: " MAP_INPUTS},
+        {"MapCLeft", false, SettingsID::VR_MapCLeft, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 C left: " MAP_INPUTS},
+        {"MapCRight", false, SettingsID::VR_MapCRight, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 C right: " MAP_INPUTS},
+        {"MapDUp", false, SettingsID::VR_MapDUp, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 D-pad up: " MAP_INPUTS},
+        {"MapDDown", false, SettingsID::VR_MapDDown, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 D-pad down: " MAP_INPUTS},
+        {"MapDLeft", false, SettingsID::VR_MapDLeft, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 D-pad left: " MAP_INPUTS},
+        {"MapDRight", false, SettingsID::VR_MapDRight, Kind::String, 0, 0, {}, Applies::Live,
+         "VR input playing N64 D-pad right: " MAP_INPUTS},
+        {"MapStick", false, SettingsID::VR_MapStick, Kind::String, 0, 0, {}, Applies::Live,
+         "VR thumbstick playing the N64 analog stick: LeftStick, RightStick, or empty for none."},
+        {"LeftHanded", false, SettingsID::VR_LeftHanded, Kind::Bool, 0, 0, {}, Applies::Live,
+         "Swaps the VR controllers' hands for the game (Map* stays named for a right-handed player); the right "
+         "thumbstick's click then opens the VR menu."},
 
         {"UnitsPerMeter", true, SettingsID::Game_VR_UnitsPerMeter, Kind::Float, 0, 100000, {}, Applies::Live,
          "This game's world scale; 0 or not set: the global UnitsPerMeter."},
@@ -368,6 +408,12 @@ Value ParseValue(const VRSetting& setting, const picojson::value& json)
         {
             throw ToolError(std::format("{} takes one of: {}.", name, JoinChoices(setting)));
         }
+        // free text (the controller mapping: the core checks it, and logs what it can't use)
+        if (setting.choices.empty())
+        {
+            value.s = json.get<std::string>();
+            return value;
+        }
         const std::string wanted = Lower(json.get<std::string>());
         for (std::string_view choice : setting.choices)
         {
@@ -561,7 +607,7 @@ std::string SettingLine(const VRSetting& setting, const Value& value, bool chang
     {
         text += std::format("{}{} to {}", setting.game ? "" : "; ", FormatFloat(setting.min), FormatFloat(setting.max));
     }
-    else if (setting.kind == Kind::String)
+    else if (setting.kind == Kind::String && !setting.choices.empty())
     {
         text += std::format("{}{}", setting.game ? "" : "; ", JoinChoices(setting));
     }
@@ -979,9 +1025,26 @@ ToolResult SetVRControls(const ToolArgs& args)
         {
             hands.buttons |= 4;
         }
+        else if (name == "left_stick")
+        {
+            hands.buttons |= 8;
+        }
+        else if (name == "x")
+        {
+            hands.buttons |= 0x10;
+        }
+        else if (name == "y")
+        {
+            hands.buttons |= 0x20;
+        }
+        else if (name == "right_stick")
+        {
+            hands.buttons |= 0x40;
+        }
         else
         {
-            throw ToolError(std::format("Unknown VR controller button {}: a, b or menu.", button));
+            throw ToolError(std::format("Unknown VR controller button {}: a, b, x, y, menu, left_stick or right_stick.",
+                                        button));
         }
         pressed += (pressed.empty() ? "" : ", ") + name;
     }
@@ -1078,6 +1141,10 @@ std::string DescribeVRMenu(const CoreAgentVRMenu& menu)
     {
         text += " The toast shows.";
     }
+    if (const std::string capture = VR::Menu::Get().CaptureText(); menu.open && !capture.empty())
+    {
+        text += " " + capture;
+    }
     if (menu.pickArmed)
     {
         text += menu.pickHand >= 0 ? std::format(" A pick is armed: the {} hand's beam picks.", hands[menu.pickHand])
@@ -1127,17 +1194,27 @@ ToolResult VRMenuTool(const ToolArgs& args)
 
     if (action == "open" || action == "close")
     {
+        std::string tab;
+        if (action == "open" && args.Has("tab"))
+        {
+            tab = args.RequireString("tab");
+            if (!VR::Menu::Get().RequestTab(tab))
+            {
+                throw ToolError("tab: Main, VR, Elements, Controllers or Savestates.");
+            }
+        }
         CoreVRMenuSetOpen(action == "open");
         WaitHeadsetFrames(4);
-        done = action == "open" ? "Opened." : "Closed.";
+        done = action == "open" ? (tab.empty() ? "Opened." : "Opened on the " + tab + " tab.") : "Closed.";
     }
     else if (action == "toggle")
     {
-        // the left stick's click, as the user opens and closes it
+        // the stick's click the user opens and closes it with: the left one, the right one when left-handed
+        const bool leftHanded = CoreSettingsGetBoolValue(SettingsID::VR_LeftHanded);
         CoreAgentHands hands;
-        hands.buttons = 8;
+        hands.buttons = leftHanded ? 0x40 : 8;
         HoldHands(hands, 4);
-        done = "Clicked the left stick.";
+        done = leftHanded ? "Clicked the right stick (left-handed)." : "Clicked the left stick.";
     }
     else if (action == "point" || action == "click")
     {
@@ -1515,10 +1592,12 @@ void RegisterVRTools(ToolRegistry& registry)
     registry.Add({.name = "set_vr_controls",
                   .title = "Hold the VR controllers' inputs",
                   .description = "Replaces the VR controllers' inputs with these, held until clear_vr_controls: "
-                                 "they go through the VR controller mapping (left stick = N64 stick, right stick = "
-                                 "C buttons or the D-pad with the right grip, A, B, left trigger = Z, left grip = "
-                                 "L, right trigger = R, menu tapped = Start, held 0.6 s = recenter). For plain N64 "
-                                 "input, press_input is simpler.",
+                                 "they go through the VR controller mapping ([VR] Map* and LeftHanded; by default "
+                                 "left stick = N64 stick, right stick = C buttons or the D-pad with the right grip, "
+                                 "A, B, left trigger = Z, left grip = L, right trigger = R, menu tapped = Start, "
+                                 "held 0.6 s = recenter; X, Y and the right stick's click unbound). left_stick (its "
+                                 "click; right_stick when LeftHanded) opens the VR menu. For plain N64 input, "
+                                 "press_input is simpler.",
                   .input_schema = Schema()
                                       .Number("left_x", "-1 to 1.")
                                       .Number("left_y", "-1 to 1 (up positive).")
@@ -1528,7 +1607,8 @@ void RegisterVRTools(ToolRegistry& registry)
                                       .Number("right_trigger", "0 to 1.")
                                       .Number("left_grip", "0 to 1.")
                                       .Number("right_grip", "0 to 1.")
-                                      .StringArray("buttons", "Held buttons.", {"a", "b", "menu"})
+                                      .StringArray("buttons", "Held buttons.",
+                                                   {"a", "b", "x", "y", "menu", "left_stick", "right_stick"})
                                       .Build(),
                   .handler = SetVRControls});
 
@@ -1541,9 +1621,10 @@ void RegisterVRTools(ToolRegistry& registry)
 
     registry.Add({.name = "vr_menu",
                   .title = "Drive the VR menu",
-                  .description = "RMG's menu in the headset (the left stick's click opens and closes it): its state, "
-                                 "and the VR controllers' laser pointers as the user uses them. open / close / toggle "
-                                 "(the left stick's click); point (a hand's laser at a canvas pixel x, y from the "
+                  .description = "RMG's menu in the headset (the left stick's click opens and closes it, the right "
+                                 "one when LeftHanded): its state, and the VR controllers' laser pointers as the user "
+                                 "uses them. open (tab: Main, VR, Elements, Controllers, Savestates) / close / toggle "
+                                 "(that stick's click); point (a hand's laser at a canvas pixel x, y from the "
                                  "top left, 1440 x 1080) and click (point, then the trigger pulled and released); aim "
                                  "(the laser at yaw_deg / pitch_deg, off the panel: at the game for a pick); trigger; "
                                  "scroll (steps, up positive); pick (arms a pick: aim at the game, then trigger); "
@@ -1556,6 +1637,8 @@ void RegisterVRTools(ToolRegistry& registry)
                                               {"state", "open", "close", "toggle", "point", "click", "aim",
                                                "trigger", "scroll", "pick", "release", "image"})
                                       .String("hand", "right (default) or left.", {"right", "left"})
+                                      .String("tab", "open: the tab to show (Main, VR, Elements, Controllers, "
+                                                     "Savestates; default the last one).")
                                       .Number("x", "point, click: canvas pixels from the left, 0 to 1439.")
                                       .Number("y", "point, click: canvas pixels from the top, 0 to 1079.")
                                       .Number("yaw_deg", "aim: degrees from home, positive to the right.")

@@ -50,6 +50,25 @@ struct CoreVRMenuHand
     float wheel = 0.0f;    // thumbstick scrolling, in wheel steps (up positive), since the session began
 };
 
+// the VR controllers' buttons (CoreVRMenuInputs::buttons)
+#define CORE_VR_INPUT_A           0x01u // right hand, lower
+#define CORE_VR_INPUT_B           0x02u // right hand, upper
+#define CORE_VR_INPUT_MENU        0x04u // left hand
+#define CORE_VR_INPUT_LEFT_STICK  0x08u // the left thumbstick's click
+#define CORE_VR_INPUT_X           0x10u // left hand, lower
+#define CORE_VR_INPUT_Y           0x20u // left hand, upper
+#define CORE_VR_INPUT_RIGHT_STICK 0x40u // the right thumbstick's click
+
+// the VR controllers' inputs as they are (not swapped for a left-handed player)
+struct CoreVRMenuInputs
+{
+    float stick[2][2] = {}; // [left, right][x, y], -1 to 1, right and up positive
+    float trigger[2] = {};  // 0 to 1
+    float grip[2] = {};
+    uint32_t buttons = 0;   // CORE_VR_INPUT_*
+    bool readable = false;  // the controllers could be read
+};
+
 struct CoreVRMenuFrame
 {
     bool sessionEnd = false; // the session ends: release the GL objects made for the menu
@@ -65,6 +84,9 @@ struct CoreVRMenuFrame
     bool pickInPicture = false;
     int64_t timeNs = 0;
     CoreVRMenuHand hand[2]; // left, right
+    bool haveInputs = false; // the core gives the inputs below (and capture)
+    CoreVRMenuInputs inputs;
+    bool capture = false;    // CoreVRMenuSetCapture holds the controllers for RMG
 };
 
 // returns whether the core has the VR menu
@@ -86,5 +108,13 @@ bool CoreVRMenuShowToast(unsigned int ms);
 
 // a short vibration of a VR controller (0 left, 1 right); any thread
 bool CoreVRMenuPulse(int hand, float amplitude, unsigned int ms);
+
+// returns whether the core can hand the VR controllers to RMG, to bind one of their inputs
+bool CoreHasVRMenuCapture(void);
+
+// while on and the menu is open, the menu takes no clicks, scrolling or closing from
+// the VR controllers: RMG reads them from the frames' inputs; off when the menu
+// closes; any thread
+bool CoreVRMenuSetCapture(bool on);
 
 #endif // CORE_VR_HPP

@@ -13,20 +13,27 @@
 // The VR menu: a Dear ImGui panel in the headset (ported from DolphinXR's VRMenu), which the core
 // places in front of the user and operates with the VR controllers' laser pointers (the left
 // stick's click opens and closes it, as does the numpad's picker key), and a toast for the video
-// plugin's notices while it is closed. Its Elements tab is the element picker of the VR Elements
-// window (ElementSelector); its VR tab, the game's VR settings.
+// plugin's notices while it is closed. Its tabs: Main (pause, fast forward, screenshot, reset,
+// exit: MainWindow's actions), VR (the game's VR settings), Elements (the element picker of the VR
+// Elements window, ElementSelector), Controllers (the VR controllers' mapping, [VR] Map*) and
+// Savestates (slots 0-9, and undoing the last load or save). The tabs' code is in VRMenuTab*.cpp.
 //
 // The core calls the menu once per headset frame on the emulation thread, with the video plugin's
 // GL context current: it draws into the core's panel image through its own ImGui context and
 // framebuffer, and puts back the GL state it changed (the video plugin keeps a cache of it).
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
+#include <RMG-Core/Callback.hpp>
 #include <RMG-Core/VR.hpp>
 
 #include "ElementSelector.hpp"
@@ -46,14 +53,89 @@ class Menu
     void Register();
     void Unregister();
 
+    // MainWindow's actions for the Main tab, set before Register; the menu queues them to the UI thread
+    struct HostActions
+    {
+        std::function<void()> togglePause;
+        std::function<void()> toggleSpeedLimiter;
+        std::function<void()> screenshot;
+        std::function<void()> softReset;
+        std::function<void()> stop;
+    };
+    void SetHostActions(HostActions actions);
+
+    // The tab to show when the menu next draws (Main, VR, Elements, Controllers, Savestates; any case);
+    // false when there is none of that name. Any thread.
+    bool RequestTab(const std::string& name);
+
+    // What the Controllers tab is binding, for the agent: empty when it binds nothing. Any thread.
+    std::string CaptureText() const;
+
+    // The core's state callbacks, from its thread (the emulation thread for savestates): the
+    // Savestates tab waits for its saves and loads
+    static void OnCoreStateChanged(CoreStateCallbackType type, int value);
+
   private:
     Menu() = default;
 
     enum class Tab
     {
         None,
-        Elements,
+        Main,
         Settings,
+        Elements,
+        Controllers,
+        Savestates,
+    };
+
+    // the Controllers tab's settings ([VR]), read on the UI thread
+    struct Controls
+    {
+        int port = 1;
+        float rumble = 0.8f;
+        bool leftHanded = false;
+        std::array<std::string, 15> map; // the Map* keys, in the order of the tab's rows
+    };
+
+    // binding an N64 input to the VR input pressed next (DolphinXR's phases)
+    enum class CapturePhase
+    {
+        Off,
+        Release, // waiting until nothing is held
+        Detect,  // waiting for the input
+        Hold,    // the input is held: a second one makes it the modifier; it is set once all is let go
+    };
+
+    // the Savestates tab's files, looked at on the UI thread
+    struct StateFiles
+    {
+        bool valid = false;
+        std::array<std::filesystem::path, 10> slotPaths;
+        std::array<bool, 10> used{};
+        std::array<std::string, 10> dates;
+        std::filesystem::path undoLoad;
+        bool haveUndoLoad = false;
+        std::string undoLoadDate;
+        int undoSaveSlot = -1; // the slot whose previous file is kept, -1 none
+        std::string undoSaveDate;
+        std::filesystem::path base; // the slots' path without ".stN"
+    };
+
+    enum class StateJobKind
+    {
+        None,
+        Save,
+        Load,
+        UndoLoad,
+        UndoSave,
+    };
+    enum class StateStep
+    {
+        Idle,
+        Files,      // a file is copied on the UI thread
+        Saving,     // waiting for the core's save
+        SavingBackup, // ... of the state before a load
+        Loading,    // waiting for the core's load
     };
 
     // a row of the elements list, kept in place while the game runs
@@ -90,6 +172,34 @@ class Menu
     void DrawPickList();
     void DrawSelected();
     void DrawSettingsTab();
+
+    // Main tab (VRMenuTabMain.cpp)
+    void DrawMainTab();
+    void RunHostAction(const std::function<void()>& action, const char* status);
+
+    // Controllers tab (VRMenuTabControllers.cpp)
+    void DrawControllersTab();
+    void RequestControls();
+    void TakeControls();
+    void SetControl(int row, const std::string& value);
+    void SetControllerPort(int port);
+    void SetControllerRumble(float rumble);
+    void SetLeftHanded(bool leftHanded);
+    void StartCapture(int row);
+    void UpdateCapture(const CoreVRMenuFrame& frame);
+    void EndCapture(const std::string& status);
+    std::string BindingText(const std::string& binding) const;
+    const char* MenuToggleName() const;
+
+    // Savestates tab (VRMenuTabSavestates.cpp)
+    void DrawSavestatesTab();
+    void RequestStateFiles();
+    void TakeStateFiles();
+    void StartStateJob(StateJobKind kind, int slot);
+    void UpdateStateJob();
+    bool IssueSave(const std::filesystem::path& path, StateStep step);
+    bool IssueLoad(const std::filesystem::path& path);
+    void FinishStateJob(const std::string& status);
     // an element's row in a list: true when it was clicked
     bool DrawElementRow(const vragent_signature& signature, const vragent_element* element, bool selected,
                         bool present, const std::string& note);
@@ -105,8 +215,11 @@ class Menu
     void ApplyPluginSettings();
     void ApplyGameSetting(int which);
     void SaveConfig();
+    void ShowResult(const std::string& text);
 
     bool m_registered = false;
+    HostActions m_host;
+    std::atomic<int> m_tabRequest{0}; // a Tab, from RequestTab
 
     // session (emulation thread)
     bool m_session = false;
@@ -120,6 +233,8 @@ class Menu
     std::string m_status;
     std::chrono::steady_clock::time_point m_statusUntil{};
     std::string m_gameSection; // the game's settings section (its MD5)
+    std::string m_gameTitle;
+    std::string m_gameId;
 
     // the menu
     bool m_open = false;
@@ -160,6 +275,52 @@ class Menu
     vragent_game_settings m_settings{};
     bool m_haveSettings = false;
     bool m_configSaveDue = false; // the game's mode or camera changed: the config file is written once edits stop
+    std::chrono::steady_clock::time_point m_configEdited{};
+
+    // Main tab
+    bool m_paused = false;
+    bool m_speedLimited = true;
+
+    // Controllers tab: the settings as last read, and edits not read back yet
+    Controls m_controls;
+    bool m_haveControls = false;
+    std::chrono::steady_clock::time_point m_controlsEdited{};
+    std::mutex m_loadedMutex;
+    Controls m_loadedControls;  // under m_loadedMutex
+    uint32_t m_loadedSerial = 0; // ...
+    uint32_t m_takenSerial = 0;
+    CapturePhase m_capturePhase = CapturePhase::Off;
+    int m_captureRow = -1;
+    std::chrono::steady_clock::time_point m_captureStart{};
+    std::chrono::steady_clock::time_point m_captureNeutralSince{};
+    int m_captureFirst = -1;  // physical inputs (VRMenuTabControllers.cpp)
+    int m_captureSecond = -1;
+    uint32_t m_captureHeld = 0; // the physical inputs read as pressed, with hysteresis
+    bool m_captureToggleDown = false;
+    std::atomic<int> m_captureShown{-1}; // row * 4 + phase while binding, for CaptureText
+    CoreVRMenuInputs m_inputs;
+    bool m_haveInputs = false;
+
+    // Savestates tab
+    StateFiles m_files;
+    StateFiles m_loadedFiles;   // under m_loadedMutex
+    uint32_t m_loadedFilesSerial = 0;
+    uint32_t m_takenFilesSerial = 0;
+    bool m_filesRequested = false;
+    std::chrono::steady_clock::time_point m_filesRequestedAt{};
+    StateJobKind m_jobKind = StateJobKind::None;
+    StateStep m_jobStep = StateStep::Idle;
+    int m_jobSlot = -1;
+    uint32_t m_jobBaseline = 0;
+    std::chrono::steady_clock::time_point m_jobDeadline{};
+    std::atomic<int> m_filesResult{0}; // the UI thread's file copy: 0 running, 1 done, -1 failed
+    std::string m_filesError;          // under m_loadedMutex
+    static std::atomic<uint32_t> s_saves;
+    static std::atomic<uint32_t> s_loads;
+    static std::atomic<int> s_saveResult;
+    static std::atomic<int> s_loadResult;
+    static std::atomic<uint32_t> s_screenshots;
+    uint32_t m_seenScreenshots = 0;
 
     // ImGui and GL (emulation thread, the video plugin's context)
     ImGuiContext* m_context = nullptr;
