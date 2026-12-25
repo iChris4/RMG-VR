@@ -1,3 +1,49 @@
+# RMG-VR
+
+**Nintendo 64 games in a VR headset.** RMG-VR is an unofficial fork of
+[Rosalie's Mupen GUI](https://github.com/Rosalie241/RMG) that renders N64 games to an OpenXR
+headset, with VR builds of [GLideN64](https://github.com/gonetz/GLideN64) (in this repository) and
+of [mupen64plus-core](https://github.com/iChris4/mupen64plus-core-VR).
+
+**[Download the latest release](https://github.com/iChris4/RMG-VR/releases)** for Windows 10/11,
+64-bit. It is a preview: expect rough edges, and please report problems in
+[Issues](https://github.com/iChris4/RMG-VR/issues), not to RMG, GLideN64 or mupen64plus.
+
+### What it does
+
+- **Immersive 3D:** the game's world around you, seen from the game's own camera, with a view for
+  each eye and head tracking (rotation and position). Frames that can't be shown in 3D go to a
+  virtual screen.
+- **Virtual screen:** the game on a large screen in front of you, in 3D or flat.
+- **Skies, HUDs and 2D elements:** per-game rules place a game's 2D elements, for example its sky
+  as a background all around, a HUD on the screen, a title screen as a backdrop. Rules for Super
+  Mario 64, Mario Kart 64, F-Zero X and Rayman 2 come with the release. The element picker makes
+  them for other games, in the headset or in a desktop window.
+- **VR controllers as an N64 controller,** with rumble and a mapping you can change.
+- **A menu in the headset,** used with laser pointers: pause, reset, savestates, VR settings,
+  GLideN64's graphics settings, the element picker and the controller mapping.
+
+### Getting started
+
+1. You need an OpenXR runtime that supports OpenGL. It has been tested with SteamVR (PSVR2) and
+   Virtual Desktop (Quest 3).
+2. Unzip the release and run `RMG.exe`. It keeps its settings, saves and savestates in its own
+   folder.
+3. Click **VR** in the toolbar, check **Play in a VR headset**, then start a game: it shows in
+   the headset.
+4. Click the **left thumbstick** to open the VR menu. Hold the **menu button** (Start) to
+   recentre the view; F8 on the keyboard does too.
+
+VR works with the GLideN64 video plugin, the default. Other video plugins don't render to the
+headset.
+
+The VR source is on the `openxr-work` branch of this repository and of
+[mupen64plus-core-VR](https://github.com/iChris4/mupen64plus-core-VR/tree/openxr-work), whose
+[doc/vr](https://github.com/iChris4/mupen64plus-core-VR/tree/openxr-work/doc/vr) folder documents
+the VR menu, issue reports and the agent server.
+
+---
+
 # Rosalie's Mupen GUI
 
 Rosalie's Mupen GUI is a free and open-source mupen64plus front-end written in C++.
