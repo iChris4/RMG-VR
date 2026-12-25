@@ -335,6 +335,11 @@ if(MINGW)
   endif()
 endif(MINGW)
 
+# the source paths in log messages (__FILE__) relative to src/, not the build machine's folders
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options("-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=")
+endif()
+
 if(WIN32)
   list(APPEND GLideN64_SOURCES ${GLideN64_SOURCES_WIN})
   add_definitions(
